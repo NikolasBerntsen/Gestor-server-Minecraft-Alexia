@@ -3,9 +3,10 @@ import { vm } from '../ayudante.js';
 import { CONFIG } from '../config.js';
 import { AppError } from '../errores.js';
 import { bajar, subir } from '../ssh.js';
+import { exclusiva } from '../tareas.js';
 import { buscarMods, conDependencias, DEL_CROSSPLAY, equivalentes, identificar } from './modrinth.js';
 import { validarOpciones } from './compose.js';
-import { armarConfig, buscar, conEstado, escribirConfig, verEstado } from './servidores.js';
+import { armarConfig, buscar, conEstado, escribirConfig, leerDeNuevo, validarCambio, verEstado } from './servidores.js';
 
 const HORA = 60 * 60 * 1000;
 const UUID = /^[0-9a-f-]{36}$/;
@@ -115,18 +116,20 @@ export async function descargarMods(id, res) {
 
 export function activarMods(id, archivos, activo) {
   conMods(id);
-  return vm('mods_activar', { id, archivos: listaArchivos(archivos), activo: Boolean(activo) });
+  return exclusiva(id, 'Cambiando mods', () => vm('mods_activar', { id, archivos: listaArchivos(archivos), activo: Boolean(activo) }));
 }
 
 export function borrarMods(id, archivos) {
   conMods(id);
-  return vm('mods_borrar', { id, archivos: listaArchivos(archivos) });
+  return exclusiva(id, 'Borrando mods', () => vm('mods_borrar', { id, archivos: listaArchivos(archivos) }));
 }
 
 export async function agregarMods(id, subida) {
   const tipo = conMods(id);
-  const r = await vm('mods_agregar', { id, tipo, subida: validarSubida(subida) }, { timeout: 120000 });
-  return { ...r, incompatibles: await sacarIncompatibles(id) };
+  return exclusiva(id, 'Agregando mods', async () => {
+    const r = await vm('mods_agregar', { id, tipo, subida: validarSubida(subida) }, { timeout: 120000 });
+    return { ...r, incompatibles: await sacarIncompatibles(id) };
+  });
 }
 
 export function analizarPack(id, subida) {
@@ -139,6 +142,10 @@ export async function aplicarPack(id, { subida, reemplazar, version }) {
   validarSubida(subida);
   // La versión se valida antes de tocar nada.
   const config = version ? await armarConfig(id, version) : null;
+  if (config) {
+    const actual = (await leerDeNuevo()).servidores.find((s) => s.id === id);
+    validarCambio(actual, config, version);
+  }
   return conEstado(id, 'Instalando el modpack', async (avisar) => {
     const r = await vm('pack_aplicar', { id, tipo, subida, reemplazar: Boolean(reemplazar) }, { timeout: HORA, avisar });
     if (config) await escribirConfig(id, config);
@@ -158,11 +165,9 @@ export function limpiar(id, { que, jugador, semilla, listas }) {
   return conEstado(id, 'Reiniciando los datos', async (avisar) => {
     const { servidores } = await verEstado();
     const { config } = servidores.find((s) => s.id === id);
+    const opciones = que === 'mundo' && config && validarOpciones({ ...config.opciones, semilla });
     await vm('limpiar', { id, que, jugador, listas: Boolean(listas) }, { timeout: HORA, avisar });
-    if (que === 'mundo' && config) {
-      const opciones = validarOpciones({ ...config.opciones, semilla });
-      await escribirConfig(id, { ...config, opciones });
-    }
+    if (opciones) await escribirConfig(id, { ...config, opciones });
   });
 }
 
@@ -186,7 +191,7 @@ export function restaurarBackup(id, archivo) {
 
 export function borrarBackup(id, archivo) {
   buscar(id);
-  return vm('backup_borrar', { id, archivo });
+  return exclusiva(id, 'Borrando un backup', () => vm('backup_borrar', { id, archivo }));
 }
 
 export async function descargarBackup(id, archivo, res) {

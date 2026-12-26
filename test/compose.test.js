@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SERVIDORES } from '../server/config.js';
 import { armarCompose, OPCIONES_INICIALES, validarOpciones } from '../server/services/compose.js';
-import { elegirVersion, sirveEnBedrock } from '../server/services/modrinth.js';
-import { comparar, elegirJava } from '../server/services/versiones.js';
+import { conDependencias, elegirVersion, sirveEnBedrock } from '../server/services/modrinth.js';
+import { comparar, elegirJava, listarForge } from '../server/services/versiones.js';
 
 const config = { minecraft: '1.20.1', forge: '47.4.32', java: 17, memoria: 8, opciones: OPCIONES_INICIALES };
 
@@ -43,6 +43,30 @@ test('compara versiones viejas y nuevas', () => {
 
 test('elige el Java disponible más cercano', () => {
   assert.deepEqual([8, 16, 17, 21, 25].map(elegirJava), [8, 16, 17, 21, 25]);
+});
+
+test('Forge respeta el mínimo de Ajustes también al validar un modpack', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => ({
+    ok: true,
+    json: async () => url.endsWith('promotions_slim.json') ? { promos: {} } : {
+      '1.6.4': ['1.6.4-9.11.1.965'],
+      '1.7.10': ['1.7.10-10.13.4.1614-1.7.10'],
+    },
+  }));
+  assert.deepEqual((await listarForge('1.7.10')).todas, ['10.13.4.1614']);
+  await assert.rejects(listarForge('1.6.4'), /1\.7\.10/);
+  await assert.rejects(listarForge('constructor'), /Forge no tiene versión/);
+});
+
+test('dos proyectos de Modrinth no pueden pisarse el mismo archivo al bajar dependencias', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => ({
+    ok: true,
+    json: async () => url.includes('/projects?') ? [] : [{
+      files: [{ filename: 'mod.jar', url, hashes: { sha512: url } }],
+      dependencies: url.includes('/principal/') ? [{ project_id: 'lib', dependency_type: 'required' }] : [],
+    }],
+  }));
+  await assert.rejects(conDependencias(['principal'], '1.20.1'), /mod\.jar/);
 });
 
 test('crossplay suma Geyser y los puertos de Bedrock, sin Forge', () => {

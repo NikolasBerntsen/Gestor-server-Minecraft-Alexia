@@ -51,7 +51,7 @@ export async function verEstado() {
   };
 }
 
-function leerDeNuevo() {
+export function leerDeNuevo() {
   olvidarEstado();
   return leerVm();
 }
@@ -81,17 +81,25 @@ export async function escribirConfig(id, config) {
   olvidarEstado();
 }
 
-/** Guarda versión y opciones. Con un mundo ya creado, cambiar la versión hace antes un backup completo. */
-export async function configurar(id, pedido) {
-  const actual = (await leerDeNuevo()).servidores.find((s) => s.id === id);
-  const config = await armarConfig(id, pedido, actual.config);
+export function validarCambio(actual, config, pedido) {
   const cambia = actual.config && (actual.config.minecraft !== config.minecraft || actual.config.forge !== config.forge);
   if (cambia && !['apagado', 'fallando'].includes(actual.estado)) {
     throw new AppError('Apagá el servidor antes de cambiar la versión.', 409);
   }
-  if (cambia && actual.hay_mundo && comparar(config.minecraft, actual.config.minecraft) < 0 && !pedido.aceptoBajar) {
+  if (cambia && actual.hay_mundo && comparar(config.minecraft, actual.config.minecraft) < 0 && pedido.aceptoBajar !== true) {
     throw new AppError('Minecraft no puede abrir un mundo con una versión más vieja que la que lo creó.', 409);
   }
+  return cambia;
+}
+
+/** Guarda versión y opciones. Con un mundo ya creado, cambiar la versión hace antes un backup completo. */
+export async function configurar(id, pedido) {
+  buscar(id);
+  const inicial = (await leerDeNuevo()).servidores.find((s) => s.id === id);
+  const config = await armarConfig(id, pedido, inicial.config);
+  // Otra tarea pudo completar una restauración durante la consulta de versiones.
+  const actual = (await leerVm()).servidores.find((s) => s.id === id);
+  const cambia = validarCambio(actual, config, pedido);
   return lanzar(id, 'Guardando los ajustes', async (avisar) => {
     if (cambia && actual.hay_mundo) {
       await vm('backup_crear', { id, tipo: 'completo', nombre: `antes-de-${config.minecraft}` }, { timeout: 60 * MINUTOS, avisar });
@@ -113,7 +121,7 @@ export async function prender(id, { apagarOtros = false } = {}) {
   const apagar = otros.map((s) => s.id);
   const ocupado = Object.keys(SERVIDORES).find((o) => o !== id && tareaDe(o));
   if (ocupado) throw new AppError(`Esperá: ${buscar(ocupado).nombre} está ocupado con otra tarea.`, 409);
-  return conEstado(id, 'Prendiendo', (avisar) => vm('prender', { id, apagar }, { timeout: 20 * MINUTOS, avisar }));
+  return conEstado(id, 'Prendiendo', (avisar) => vm('prender', { id, apagar }, { timeout: 20 * MINUTOS, avisar }), apagar);
 }
 
 export const apagar = (id) =>
@@ -126,9 +134,9 @@ export const reiniciar = (id) =>
   });
 
 /** Lanza una tarea y descarta el estado guardado cuando termina. */
-export function conEstado(id, titulo, trabajo) {
+export function conEstado(id, titulo, trabajo, otros) {
   buscar(id);
-  return lanzar(id, titulo, (avisar) => trabajo(avisar).finally(olvidarEstado));
+  return lanzar(id, titulo, (avisar) => trabajo(avisar).finally(olvidarEstado), otros);
 }
 
 export function enviarComando(id, comando) {
