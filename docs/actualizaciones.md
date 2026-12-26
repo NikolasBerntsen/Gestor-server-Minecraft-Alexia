@@ -19,7 +19,8 @@ reemplaza y se vuelve a abrir.
 
 - No toca `.env`, la clave SSH ni `known_host.json`, y los servidores de Minecraft siguen prendidos.
 - Si la descarga falla, queda la versión que estaba.
-- En una carpeta clonada con Git usa `git pull`, y no actualiza si hay cambios locales en conflicto.
+- En una carpeta clonada con Git descarga los cambios y aplica el avance directo al commit revisado.
+  Si hay cambios locales en conflicto, no actualiza.
 - El repositorio tiene que ser público, salvo en las PC donde se clonó con Git y una cuenta con acceso.
 
 ## Publicar una versión nueva

@@ -13,7 +13,8 @@ const REABRIR = 75;
 const URL_PANEL = `http://localhost:${CONFIG.puerto}`;
 const actualizador = crearActualizador({ raiz: RAIZ });
 const inicio = String(Date.now());
-let actualizando = false;
+let cerrando = false;
+let escrituras = 0;
 const app = express();
 app.disable('x-powered-by');
 
@@ -25,6 +26,10 @@ app.use((req, res, next) => {
     res.status(403).json({ error: 'Pedido no permitido.' });
     return;
   }
+  if (escribe && cerrando) {
+    res.status(409).json({ error: 'El gestor se está cerrando o actualizando.' });
+    return;
+  }
   res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'");
   next();
 });
@@ -32,28 +37,35 @@ app.use((req, res, next) => {
 app.get('/api/whoami', (_req, res) => res.json({ app: FIRMA, inicio }));
 app.get('/api/actualizacion', (_req, res, next) => actualizador.buscar().then((r) => res.json(r), next));
 app.post('/api/actualizacion', async (_req, res, next) => {
-  if (actualizando || hayTareas()) {
+  if (escrituras || hayTareas()) {
     res.status(409).json({ error: 'Hay una tarea en curso. Esperá a que termine para actualizar.' });
     return;
   }
-  actualizando = true;
+  cerrando = true;
   try {
     res.json(await actualizador.aplicar());
     setTimeout(() => salir(REABRIR), 300);
   } catch (err) {
-    actualizando = false;
+    cerrando = false;
     next(err);
   }
 });
 app.post('/api/salir', (_req, res) => {
-  if (actualizando || hayTareas()) {
+  if (escrituras || hayTareas()) {
     res.status(409).json({ error: 'Hay una tarea en curso. Esperá a que termine para cerrar.' });
     return;
   }
+  cerrando = true;
   res.json({ ok: true });
   setTimeout(() => salir(), 300);
 });
-app.use('/api', api);
+app.use('/api', (req, res, next) => {
+  if (!['GET', 'HEAD'].includes(req.method)) {
+    escrituras += 1;
+    res.once('close', () => { escrituras -= 1; });
+  }
+  next();
+}, api);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'No existe.' }));
 app.use(express.static(path.join(RAIZ, 'public')));
 

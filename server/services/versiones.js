@@ -56,7 +56,8 @@ export async function listarVersiones(tipo) {
 export async function listarForge(minecraft) {
   const { promos } = await traer(`${FORGE}/promotions_slim.json`);
   const builds = (await traer(`${FORGE}/maven-metadata.json`))[minecraft];
-  if (!builds) throw new AppError(`Forge no tiene versión para Minecraft ${minecraft}.`);
+  if (!Array.isArray(builds) || !builds.length) throw new AppError(`Forge no tiene versión para Minecraft ${minecraft}.`);
+  if (comparar(minecraft, FORGE_MINIMA) < 0) throw new AppError(`Para usar Forge elegí Minecraft ${FORGE_MINIMA} o posterior.`);
   return {
     recomendada: promos[`${minecraft}-recommended`] || null,
     ultima: promos[`${minecraft}-latest`] || null,

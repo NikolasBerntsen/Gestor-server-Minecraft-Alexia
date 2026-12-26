@@ -2,11 +2,16 @@
 import hashlib
 import io
 import json
+import gzip
+import shutil
+import subprocess
 import os
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server", "vm"))
@@ -25,6 +30,10 @@ class Prueba(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         a.RAIZ = self.tmp.name
+        self.addCleanup(setattr, a, "backup_crear", a.backup_crear)
+        self.addCleanup(setattr, a, "corriendo", a.corriendo)
+        self.addCleanup(setattr, a, "correr", a.correr)
+        self.corriendo = a.corriendo
         a.corriendo = lambda sid: False
         a.emitir = lambda *_: None
 
@@ -120,6 +129,10 @@ class Prueba(unittest.TestCase):
         with self.assertRaises(a.Falla):
             a.limpiar({"id": "m", "que": "todo"})
 
+    def test_docker_inaccesible_no_equivale_a_apagado(self):
+        with patch.object(a, "correr", return_value=a.subprocess.CompletedProcess([], 1, "", "Permission denied")):
+            self.assertRaises(a.Falla, self.corriendo, "m")
+
     def test_descargar_mods_solo_lleva_los_activos(self):
         os.makedirs(a.ruta("m", "data", "mods"))
         for n, m in (("uno.jar", "uno"), ("dos.jar.disabled", "dos"), ("g.jar", "geyser-fabric")):
@@ -128,6 +141,58 @@ class Prueba(unittest.TestCase):
         r = a.mods_empaquetar({"id": "m", "subida": "s", "leeme": "hola", "sin": ["geyser-fabric"]})
         with zipfile.ZipFile(r["ruta"]) as z:
             self.assertEqual(z.namelist(), ["mods/uno.jar", "LEEME.txt"])
+
+    def simular_backup(self, codigos, prendido=True):
+        os.makedirs(a.ruta("m", "data", "world"))
+        self.pedidos = []
+
+        def correr(args, timeout=60, **kw):
+            pedido = " ".join(args)
+            self.pedidos.append(pedido)
+            if args[0] == "tar":
+                open(args[args.index("-cf") + 1], "w").close()
+            codigo = next((c for clave, c in codigos.items() if clave in pedido), 0)
+            return subprocess.CompletedProcess(args, codigo, "", "")
+        a.correr, a.corriendo = correr, lambda sid: prendido
+        return a.backup_crear({"id": "m", "tipo": "mundo"})
+
+    def test_backup_prendido_tolera_un_archivo_que_cambia(self):
+        self.assertTrue(self.simular_backup({"tar": 1})["archivo"])
+
+    def test_backup_falla_si_se_corta_o_si_cambia_apagado(self):
+        with self.assertRaises(a.Falla):
+            self.simular_backup({"tar": -9})
+        shutil.rmtree(a.ruta("m"))
+        with self.assertRaises(a.Falla):
+            self.simular_backup({"tar": 1}, prendido=False)
+
+    def test_backup_mientras_arranca_dice_que_hay_que_esperar(self):
+        with self.assertRaisesRegex(a.Falla, "arrancar"):
+            self.simular_backup({"rcon-cli": 1})
+
+    def test_apagado_se_reconoce_en_cualquier_docker(self):
+        for texto in ("Error: No such object: mc-m", "error: no such object: mc-m"):
+            a.correr = lambda args, texto=texto: subprocess.CompletedProcess(args, 1, "", texto)
+            self.assertFalse(a.corriendo("m"))
+
+    def test_volver_a_agregar_un_mod_desactivado(self):
+        for _ in range(2):
+            os.makedirs(a.ruta(".subidas", "s"))
+            with open(a.ruta(".subidas", "s", "uno.jar"), "wb") as f:
+                f.write(jar("uno"))
+            a.mods_agregar({"id": "m", "subida": "s"})
+            a.mods_activar({"id": "m", "archivos": ["uno.jar"], "activo": False})
+        self.assertEqual(os.listdir(a.ruta("m", "data", "mods")), ["uno.jar.disabled"])
+
+    def test_restaurar_un_backup_danado_en_el_medio(self):
+        os.makedirs(a.ruta("backups", "m"))
+        datos = bytearray(gzip.compress(os.urandom(5000) + bytes(50000)))
+        datos[12] = 0xFF
+        with open(a.ruta("backups", "m", "x.tar.gz"), "wb") as f:
+            f.write(datos)
+        a.corriendo = lambda sid: False
+        with self.assertRaisesRegex(a.Falla, "dañado"):
+            a.backup_restaurar({"id": "m", "archivo": "x.tar.gz"})
 
     def test_codigo_y_cuenta_para_consolas(self):
         pide = "To sign in, use a web browser to open the page https://www.microsoft.com/link and enter the code ABCD1234 to authenticate."
@@ -203,6 +268,98 @@ class Prueba(unittest.TestCase):
         self.subir({"MiMundo/level.dat": "x", "MiMundo/region/r.0.0.mca": "y", "MiMundo/session.lock": "z"})
         a.mundo_importar({"id": "m", "subida": "s"})
         self.assertEqual(sorted(os.listdir(a.ruta("m", "data", "world"))), ["level.dat", "region"])
+
+    def test_mundo_fuera_de_data(self):
+        os.makedirs(a.ruta("m", "data"))
+        os.makedirs(a.ruta("otro", "data"))
+        a.escribir(a.ruta("m", "data", "server.properties"), "level-name=../../otro/data")
+        a.escribir(a.ruta("otro", "data", "nivel"), "x")
+        a.backup_crear = lambda d: None
+        self.assertRaises(a.Falla, a.limpiar, {"id": "m", "que": "mundo"})
+        self.assertTrue(os.path.isfile(a.ruta("otro", "data", "nivel")))
+
+    def test_pack_no_pisa_mundo_con_otro_nombre(self):
+        os.makedirs(a.ruta("m", "data", "Isla"))
+        a.escribir(a.ruta("m", "data", "server.properties"), "level-name=Isla")
+        a.escribir(a.ruta("m", "data", "Isla", "level.dat"), "original")
+        self.subir({"mods/uno.jar": jar("uno"), "Isla/level.dat": "otro"})
+        a.backup_crear = lambda d: None
+        a.pack_aplicar({"id": "m", "subida": "s", "reemplazar": True})
+        with open(a.ruta("m", "data", "Isla", "level.dat")) as f:
+            self.assertEqual(f.read(), "original")
+
+    def test_respalda_config_sin_mundo_ni_mods(self):
+        os.makedirs(a.ruta("m", "data", "config"))
+        a.escribir(a.ruta("m", "data", "config", "algo"), "x")
+        with patch.object(a, "backup_crear", side_effect=a.Falla("sin espacio")):
+            self.assertRaises(a.Falla, a.limpiar, {"id": "m", "que": "todo"})
+        self.assertTrue(os.path.isfile(a.ruta("m", "data", "config", "algo")))
+
+    def test_dos_versiones_en_una_subida(self):
+        a.subida_crear({"subida": "s"})
+        for v in ("1", "2"):
+            with open(a.ruta(".subidas", "s", v + ".jar"), "wb") as f:
+                f.write(jar("uno", v))
+        a.mods_agregar({"id": "m", "subida": "s"})
+        self.assertEqual([m["version"] for m in a.mods({"id": "m"}) if m["activo"]], ["2"])
+
+    def test_activar_no_pisa_otro_jar(self):
+        os.makedirs(a.ruta("m", "data", "mods"))
+        for n in ("uno.jar", "uno.jar.disabled"):
+            a.escribir(a.ruta("m", "data", "mods", n), n)
+        self.assertRaises(a.Falla, a.mods_activar, {"id": "m", "archivos": ["uno.jar.disabled"], "activo": True})
+        self.assertEqual(len(a.mods({"id": "m"})), 2)
+
+    def test_tar_interrumpido_no_autoriza_borrar(self):
+        os.makedirs(a.ruta("m", "data", "world"))
+        a.escribir(a.ruta("m", "data", "world", "level.dat"), "x")
+        def cortado(args, timeout):
+            a.escribir(args[args.index("-cf") + 1], "incompleto")
+            return a.subprocess.CompletedProcess(args, -9, "", "")
+        with patch.object(a, "correr", cortado):
+            self.assertRaises(a.Falla, a.limpiar, {"id": "m", "que": "mundo"})
+        self.assertTrue(os.path.isfile(a.ruta("m", "data", "world", "level.dat")))
+        self.assertEqual(a.backups({"id": "m"}), [])
+
+    def test_reactiva_guardado_tras_timeout(self):
+        os.makedirs(a.ruta("m", "data", "world"))
+        a.corriendo = lambda sid: True
+        error = a.subprocess.TimeoutExpired("save-off", 15)
+        with patch.object(a, "rcon", side_effect=[error, a.subprocess.CompletedProcess([], 0)]) as rcon:
+            self.assertRaises(type(error), a.backup_crear, {"id": "m", "tipo": "mundo"})
+            self.assertEqual(rcon.call_args.args, ("m", "save-on"))
+
+    def test_backup_mismo_nombre_y_segundo(self):
+        os.makedirs(a.ruta("m", "data", "world"))
+        def comprimir(args, timeout):
+            a.escribir(args[args.index("-cf") + 1], "backup")
+            return a.subprocess.CompletedProcess(args, 0)
+        with patch.object(a, "correr", comprimir), patch.object(a.time, "strftime", return_value="fecha"):
+            for _ in range(2):
+                a.backup_crear({"id": "m", "tipo": "mundo"})
+        self.assertEqual(len(a.backups({"id": "m"})), 2)
+
+    def restaurar(self, enlace=False):
+        os.makedirs(a.ruta("backups", "m"))
+        r = a.ruta("backups", "m", "b.tar.gz")
+        with tarfile.open(r, "w:gz") as t:
+            t.addfile(tarfile.TarInfo("world/level.dat"))
+            if enlace:
+                link = tarfile.TarInfo("world/playerdata")
+                link.type, link.linkname = tarfile.SYMTYPE, "../../mods"
+                t.addfile(link)
+        a.escribir(r + ".json", json.dumps({"tipo": "mundo", "partes": ["world"]}))
+        a.backup_restaurar({"id": "m", "archivo": "b.tar.gz"})
+
+    def test_restaurar_quita_operadores_posteriores(self):
+        self.armar_mundo()
+        self.restaurar()
+        self.assertFalse(os.path.exists(a.ruta("m", "data", "ops.json")))
+
+    def test_restaurar_rechaza_enlaces(self):
+        self.armar_mundo()
+        self.assertRaises(a.Falla, self.restaurar, True)
+        self.assertEqual(self.copias, [])
 
 
 if __name__ == "__main__":

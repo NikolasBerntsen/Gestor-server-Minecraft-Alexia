@@ -98,14 +98,25 @@ export function crearActualizador({
     for (const n of partes) {
       if (fs.existsSync(path.join(raiz, n))) fs.cpSync(path.join(raiz, n), path.join(anterior, n), { recursive: true });
     }
-    const poner = (desde, n) => {
-      fs.rmSync(path.join(raiz, n), { recursive: true, force: true });
-      if (fs.existsSync(path.join(desde, n))) fs.cpSync(path.join(desde, n), path.join(raiz, n), { recursive: true });
-    };
+    const cambiadas = [];
     try {
-      for (const n of partes) poner(origen, n);
+      for (const n of partes) {
+        cambiadas.push(n);
+        fs.rmSync(path.join(raiz, n), { recursive: true, force: true });
+        fs.cpSync(path.join(origen, n), path.join(raiz, n), { recursive: true });
+      }
     } catch (err) {
-      for (const n of partes) poner(anterior, n);
+      const pendientes = [];
+      for (const n of cambiadas) {
+        try {
+          fs.rmSync(path.join(raiz, n), { recursive: true, force: true });
+          const copia = path.join(anterior, n);
+          if (fs.existsSync(copia)) fs.renameSync(copia, path.join(raiz, n));
+        } catch {
+          pendientes.push(n);
+        }
+      }
+      if (pendientes.length) throw new AppError(`No pude restaurar ${pendientes.join(', ')}. Revisá la copia en .anterior antes de volver a actualizar.`, 500);
       throw new AppError(`No se pudo instalar y volví a la versión anterior (${err.message}).`, 500);
     }
     fs.rmSync(anterior, { recursive: true, force: true });
@@ -116,7 +127,15 @@ export function crearActualizador({
     if (!hay) throw new AppError('Ya tenés la última versión.', 409);
     const antes = JSON.stringify(leerPaquete(raiz).dependencies);
     if (conGit) {
-      await git('pull', '--ff-only', '--quiet', 'origin', RAMA);
+      // Aplicar exactamente lo revisado, sin volver a descargar una rama que pudo cambiar.
+      const commit = await git('rev-parse', 'FETCH_HEAD');
+      const nuevo = JSON.parse(await git('show', `${commit}:package.json`));
+      if (nuevo.name !== NOMBRE || nuevo.version !== version) throw new AppError('Cambió la versión publicada. Buscá actualizaciones de nuevo.', 409);
+      const cambios = await git('diff', '--name-only', '--no-renames', '-z', 'HEAD', commit);
+      if (cambios.split('\0').some((n) => INTOCABLES.test(n.split('/')[0]))) {
+        throw new AppError('La actualización intenta cambiar archivos propios de esta PC.', 409);
+      }
+      await git('merge', '--ff-only', '--quiet', '--no-overwrite-ignore', commit);
     } else {
       const armado = path.join(raiz, '.actualizacion');
       fs.rmSync(armado, { recursive: true, force: true, maxRetries: 5 });
@@ -124,10 +143,14 @@ export function crearActualizador({
       try {
         const r = await bajar(`${codigo}/${repo()}/tar.gz/refs/heads/${RAMA}`, 120000);
         await descomprimir(Readable.fromWeb(r.body), armado);
+        if (fs.readdirSync(armado, { withFileTypes: true }).some((f) => f.isSymbolicLink())) {
+          throw new AppError('La descarga contiene un enlace inesperado. No cambié nada.', 502);
+        }
         const nuevo = fs.existsSync(path.join(armado, 'package.json')) ? leerPaquete(armado) : {};
         if (nuevo.name !== NOMBRE || !fs.existsSync(path.join(armado, 'server', 'index.js'))) {
           throw new AppError('La descarga llegó incompleta. No cambié nada; probá de nuevo.', 502);
         }
+        if (nuevo.version !== version) throw new AppError('Cambió la versión publicada. Buscá actualizaciones de nuevo.', 409);
         // cmd no encuentra las etiquetas de un .bat con fines de línea de Linux.
         const bat = path.join(armado, 'start.bat');
         if (fs.existsSync(bat)) fs.writeFileSync(bat, fs.readFileSync(bat, 'utf8').replace(/\r?\n/g, '\r\n'));
