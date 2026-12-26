@@ -13,6 +13,8 @@ const ESTADOS = { prendido: 'Prendido', arrancando: 'Arrancando', apagado: 'Apag
 const VISTAS = { consola: vistaConsola, mods: vistaMods, backups: vistaBackups, ajustes: vistaAjustes, avanzado: vistaAvanzado };
 
 let datos = null;
+let lectura = 0;
+let ultimaMostrada = 0;
 let elegido = null;
 let pestana = 'consola';
 let abierta = null;
@@ -25,8 +27,12 @@ let vanillaNuevo = false;
 const servidor = (id = elegido) => datos.servidores.find((s) => s.id === id);
 
 async function refrescar() {
+  const turno = ++lectura;
   try {
-    datos = await pedir('/estado');
+    const nuevos = await pedir('/estado');
+    if (turno < ultimaMostrada) return;
+    ultimaMostrada = turno;
+    datos = nuevos;
     const vanilla = servidor('vanilla');
     if (!vanilla.config) vanilla.crossplay = vanillaNuevo;
     $('corte').hidden = true;
@@ -35,6 +41,8 @@ async function refrescar() {
     $('vm').textContent = `${vm.host}    RAM ${tamano(vm.ram_total - vm.ram_libre)} de ${tamano(vm.ram_total)}    Disco libre ${tamano(vm.disco_libre)}`;
     pintar();
   } catch (err) {
+    if (turno < ultimaMostrada) return;
+    ultimaMostrada = turno;
     $('corte').textContent = err.message;
     $('corte').hidden = false;
   }
@@ -214,6 +222,7 @@ function abrir() {
     type: 'button', role: 'tab', 'aria-selected': String(id === pestana), onclick: () => elegir(s.id, id),
   }, texto)));
   abierta = VISTAS[pestana](s, {
+    actual: () => servidor(s.id),
     correr: (...args) => correrEn(s.id, ...args),
     prendido: () => servidor(s.id).estado !== 'apagado',
     refrescar: () => elegido === s.id && abrir(),

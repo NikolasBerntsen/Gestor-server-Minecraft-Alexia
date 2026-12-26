@@ -5,7 +5,7 @@ import { avisar, boton, h, preguntar, tamano, zona } from './dom.js';
 const NOMBRES = { forge: 'Forge', fabric: 'Fabric', neoforge: 'NeoForge', roto: 'archivo dañado', desconocido: 'no es un mod' };
 const avance = () => h('p', { className: 'suave', role: 'status' });
 
-export function vistaMods(s, { correr, prendido }) {
+export function vistaMods(s, { correr, prendido, actual }) {
   const crossplay = s.tipo === 'fabric';
   const propio = crossplay ? 'fabric' : 'forge';
   const lista = h('div', { className: 'rolada' }, h('p', { className: 'vacio' }, 'Leyendo los mods'));
@@ -121,8 +121,10 @@ export function vistaMods(s, { correr, prendido }) {
       });
       return;
     }
-    const distinta = !crossplay && p.minecraft && p.forge && (p.minecraft !== s.config?.minecraft || p.forge !== s.config?.forge);
-    const usarVersion = h('input', { type: 'checkbox', checked: true });
+    const { config, hay_mundo, opciones } = actual();
+    const distinta = !crossplay && p.minecraft && p.forge && (p.minecraft !== config?.minecraft || p.forge !== config?.forge);
+    const baja = distinta && hay_mundo && config && String(p.minecraft).localeCompare(config.minecraft, 'es', { numeric: true }) < 0;
+    const usarVersion = h('input', { type: 'checkbox', checked: !baja });
     const reemplazar = h('input', { type: 'checkbox', checked: true });
     const si = await preguntar({
       titulo: p.nombre || archivo.name,
@@ -134,10 +136,11 @@ export function vistaMods(s, { correr, prendido }) {
           p.carpetas.length > 0 && [h('dt', {}, 'También copia'), h('dd', {}, p.carpetas.join(', '))]),
         p.otro_cargador.length > 0 && h('p', { className: 'nota' }, `Estos no son de ${NOMBRES[propio]} y pueden hacer fallar el arranque: ${p.otro_cargador.join(', ')}.`),
         p.solo_cliente.length > 0 && h('p', { className: 'nota' }, `Estos son solo para el jugador. Si el servidor no arranca, desactivalos primero: ${p.solo_cliente.join(', ')}.`),
-        crossplay && p.minecraft && p.minecraft !== s.config?.minecraft && h('p', { className: 'nota' }, `Es para Minecraft ${p.minecraft} y este servidor usa ${s.config?.minecraft ?? 'la última'}: puede no arrancar.`),
+        crossplay && p.minecraft && p.minecraft !== config?.minecraft && h('p', { className: 'nota' }, `Es para Minecraft ${p.minecraft} y este servidor usa ${config?.minecraft ?? 'la última'}: puede no arrancar.`),
         crossplay && h('p', { className: 'suave chico' }, 'Los mods con los que Bedrock no puede entrar quedan desactivados.'),
         distinta && h('label', { className: 'tilde' }, usarVersion, h('span', {}, 'Poner el servidor en la versión del modpack')),
-        !distinta && !s.config && h('p', { className: 'nota' }, 'El archivo no dice para qué versión es. Elegila en Ajustes antes de prender.'),
+        baja && h('p', { className: 'nota' }, `El mundo está en Minecraft ${config.minecraft}. Bajar a la ${p.minecraft} puede dañarlo.`),
+        !distinta && !config && h('p', { className: 'nota' }, 'Elegí la versión en Ajustes antes de prender.'),
         h('label', { className: 'tilde' }, reemplazar, h('span', {}, 'Sacar los mods y la configuración que hay ahora')),
         h('p', { className: 'suave chico' }, 'Si ya hay un mundo o mods, antes se hace un backup completo.'),
       ],
@@ -148,7 +151,7 @@ export function vistaMods(s, { correr, prendido }) {
       return;
     }
     const version = distinta && usarVersion.checked
-      ? { minecraft: p.minecraft, forge: p.forge, memoria: s.config?.memoria, opciones: s.opciones }
+      ? { minecraft: p.minecraft, forge: p.forge, memoria: config?.memoria, opciones, aceptoBajar: Boolean(baja) }
       : null;
     const r = await correr(`/servidores/${s.id}/modpack`, { subida, reemplazar: reemplazar.checked, version }, 'Modpack instalado.');
     avisarIncompatibles(r?.incompatibles);
