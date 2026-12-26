@@ -128,7 +128,6 @@ export async function ejecutar(comando, { timeout = 60000, alSalir } = {}) {
   return new Promise((resolve, reject) => {
     const salida = [];
     const error = [];
-    let codigo = null;
     const reloj = setTimeout(() => {
       canal.close();
       reject(new AppError(`La VM tardó más de ${Math.round(timeout / 1000)} s en responder.`, 504));
@@ -138,12 +137,10 @@ export async function ejecutar(comando, { timeout = 60000, alSalir } = {}) {
       alSalir?.(d);
     });
     canal.stderr.on('data', (d) => error.push(d));
-    canal.on('exit', (c) => {
-      codigo = c;
-    });
-    canal.on('close', () => {
+    // ssh2 repite en close el código de exit, que puede llegar antes de terminar el await.
+    canal.on('close', (codigo) => {
       clearTimeout(reloj);
-      if (codigo === null) {
+      if (!Number.isInteger(codigo)) {
         reject(new AppError('Se cortó la conexión con la VM antes de terminar.', 502));
         return;
       }

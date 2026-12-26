@@ -5,6 +5,7 @@ Escribe líneas "@P {avance}", "@R {resultado}" o "@E mensaje".
 """
 import base64
 import concurrent.futures
+import gzip
 import hashlib
 import io
 import json
@@ -13,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.error
 import urllib.parse
@@ -46,8 +48,8 @@ def avance(msg, pct=None):
 
 def ruta(*partes):
     base = os.path.realpath(RAIZ)
-    r = os.path.realpath(os.path.join(base, *partes))
-    if not r.startswith(base + os.sep):
+    r = os.path.abspath(os.path.join(base, *partes))
+    if not r.startswith(base + os.sep) or os.path.realpath(r) != r:
         raise Falla("Ruta inválida.")
     return r
 
@@ -84,7 +86,11 @@ def escribir(r, texto):
 
 def corriendo(sid):
     r = correr(["docker", "inspect", "-f", "{{.State.Running}}", contenedor(sid)])
-    return r.returncode == 0 and r.stdout.strip() == "true"
+    if r.returncode == 0 and r.stdout.strip() in ("true", "false"):
+        return r.stdout.strip() == "true"
+    if "No such object" in r.stderr or "No such container" in r.stderr:
+        return False
+    raise Falla("No pude comprobar si el servidor está apagado. Revisá Docker.")
 
 
 def exigir_apagado(sid):
@@ -364,10 +370,13 @@ def mods(d):
 def mods_activar(d):
     carpeta = ruta(d["id"], "data", "mods")
     for n in d["archivos"]:
-        nombre_simple(n)
-        base = n[:-len(".disabled")] if n.endswith(".disabled") else n
+        if not es_mod(nombre_simple(n)):
+            raise Falla("Eso no es un mod.")
+        base = n[:-len(".disabled")] if n.lower().endswith(".disabled") else n
         destino = base if d["activo"] else base + ".disabled"
         if n != destino:
+            if os.path.lexists(os.path.join(carpeta, destino)):
+                raise Falla("Ya existe %s. Revisá las dos versiones antes de cambiarlo." % destino)
             os.replace(os.path.join(carpeta, n), os.path.join(carpeta, destino))
     return True
 
@@ -411,11 +420,12 @@ def mods_agregar(d):
         # No arranca con dos versiones del mismo mod: la anterior queda desactivada.
         for viejo in actuales:
             if viejo["id"] == nuevo["id"] and viejo["archivo"] != n:
-                os.replace(os.path.join(destino, viejo["archivo"]),
-                           os.path.join(destino, viejo["archivo"] + ".disabled"))
+                mods_activar({"id": d["id"], "archivos": [viejo["archivo"]], "activo": False})
                 reemplazados.append(viejo["archivo"])
-        actuales = [m for m in actuales if m["archivo"] not in reemplazados]
+        actuales = [m for m in actuales if m["archivo"] != n and m["id"] != nuevo["id"]]
         shutil.move(os.path.join(origen, n), os.path.join(destino, n))
+        if nuevo["id"]:
+            actuales.append(dict(nuevo, archivo=n))
         agregados.append(n)
     shutil.rmtree(origen, ignore_errors=True)
     return {"agregados": agregados, "reemplazados": reemplazados, "rechazados": rechazados}
@@ -586,6 +596,7 @@ def pack_aplicar(d):
     armado = ruta(sid, ".armado")
     shutil.rmtree(armado, ignore_errors=True)
     data = ruta(sid, "data")
+    mundo = os.path.basename(carpeta_mundo(sid))
     os.makedirs(data, exist_ok=True)
     try:
         # Se arma todo aparte y recién al final se cambia: si algo falla, el servidor queda como estaba.
@@ -593,6 +604,10 @@ def pack_aplicar(d):
             p = leer_pack(z, d.get("tipo", "forge"))
             if p["sin_bajar"]:
                 raise Falla("Ese .zip de CurseForge no trae los mods adentro.")
+            p["copiar"] = {n: e for n, e in p["copiar"].items() if n.split("/")[0] != mundo}
+            p["bajar"] = [b for b in p["bajar"] if b["destino"].split("/")[0] != mundo]
+            if not p["copiar"] and not p["bajar"]:
+                raise Falla("El modpack no trae archivos para instalar en el servidor.")
             for i, (rel, entrada) in enumerate(p["copiar"].items()):
                 destino = os.path.join(armado, rel)
                 os.makedirs(os.path.dirname(destino), exist_ok=True)
@@ -619,9 +634,10 @@ def pack_aplicar(d):
             shutil.rmtree(os.path.join(data, "mods"), ignore_errors=True)
         for carpeta, _, archivos in os.walk(armado):
             rel = os.path.relpath(carpeta, armado)
-            os.makedirs(os.path.join(data, rel), exist_ok=True)
+            destino = ruta(sid, "data", rel)
+            os.makedirs(destino, exist_ok=True)
             for a in archivos:
-                os.replace(os.path.join(carpeta, a), os.path.join(data, rel, a))
+                os.replace(os.path.join(carpeta, a), os.path.join(destino, a))
         shutil.rmtree(os.path.dirname(origen), ignore_errors=True)
         return {"minecraft": p["minecraft"], "forge": p["forge"], "mods": len(mods(d))}
     finally:
@@ -639,11 +655,22 @@ def carpeta_mundo(sid):
                 nombre = m.group(1).strip()
     except FileNotFoundError:
         pass
-    return ruta(sid, "data", nombre)
+    return ruta(sid, "data", nombre_simple(nombre))
 
 
 def tiene_contenido(sid):
-    return os.path.isdir(carpeta_mundo(sid)) or os.path.isdir(ruta(sid, "data", "mods"))
+    data = ruta(sid, "data")
+    return os.path.isdir(data) and any(n not in FUERA_DEL_COMPLETO for n in os.listdir(data))
+
+
+def comprobar_parte(r):
+    if os.path.islink(r) or not (os.path.isfile(r) or os.path.isdir(r)):
+        raise Falla("No puedo respaldar enlaces ni archivos especiales: " + os.path.basename(r))
+    if os.path.isdir(r):
+        with os.scandir(r) as entradas:
+            for entrada in entradas:
+                if not entrada.is_file(follow_symlinks=False):
+                    comprobar_parte(entrada.path)
 
 
 def backup_crear(d):
@@ -658,32 +685,38 @@ def backup_crear(d):
             raise Falla("Todavía no hay un mundo para guardar.")
     if not partes:
         raise Falla("Todavía no hay nada para guardar.")
+    for n in partes:
+        comprobar_parte(os.path.join(data, n))
     carpeta = ruta("backups", sid)
     os.makedirs(carpeta, exist_ok=True)
     etiqueta = re.sub(r"[^\w-]+", "-", d.get("nombre") or tipo).strip("-")[:40] or tipo
-    archivo = "%s_%s.tar.gz" % (time.strftime("%Y%m%d-%H%M%S", time.gmtime()), etiqueta)
+    base = "%s_%s" % (time.strftime("%Y%m%d-%H%M%S", time.gmtime()), etiqueta)
+    archivo = base + ".tar.gz"
+    i = 1
+    while os.path.lexists(os.path.join(carpeta, archivo)):
+        i += 1
+        archivo = "%s-%d.tar.gz" % (base, i)
     final = os.path.join(carpeta, archivo)
     prendido = corriendo(sid)
-    if prendido:
-        avance("Pausando el guardado del mundo")
-        if rcon(sid, "save-off").returncode != 0:
-            raise Falla("El servidor está arrancando. Esperá a que termine y probá de nuevo.")
     try:
         if prendido:
-            rcon(sid, "save-all flush", timeout=120)
+            avance("Pausando el guardado del mundo")
+            if rcon(sid, "save-off").returncode != 0 or rcon(sid, "save-all flush", timeout=120).returncode != 0:
+                raise Falla("No pude guardar el mundo. Esperá a que termine de arrancar y probá de nuevo.")
         avance("Comprimiendo")
-        r = correr(["tar", "-I", "gzip -1", "-cf", final + ".parcial", "-C", data, "--"] + partes, 3600)
-        # tar devuelve 1 si un archivo cambió mientras lo leía (los logs, por ejemplo): el backup sirve igual.
-        if r.returncode > 1:
+        r = correr(["tar", "--hard-dereference", "-I", "gzip -1", "-cf", final + ".parcial", "-C", data, "--"] + partes, 3600)
+        if r.returncode != 0:
             raise Falla("No se pudo comprimir: " + (r.stderr.strip().splitlines() or ["error desconocido"])[-1])
+        escribir(final + ".json", json.dumps({"tipo": tipo, "partes": partes, "nombre": d.get("nombre") or "",
+                                              "config": leer_json(ruta(sid, "gestor.json"))}, ensure_ascii=False))
         os.replace(final + ".parcial", final)
     finally:
-        if prendido:
-            rcon(sid, "save-on")
-        if os.path.exists(final + ".parcial"):
-            os.remove(final + ".parcial")
-    escribir(final + ".json", json.dumps({"tipo": tipo, "partes": partes, "nombre": d.get("nombre") or "",
-                                          "config": leer_json(ruta(sid, "gestor.json"))}, ensure_ascii=False))
+        try:
+            if prendido and rcon(sid, "save-on").returncode != 0:
+                raise Falla("No pude reactivar el guardado. Mandá save-on desde la consola.")
+        finally:
+            if os.path.exists(final + ".parcial"):
+                os.remove(final + ".parcial")
     return {"archivo": archivo}
 
 
@@ -746,15 +779,39 @@ def backup_restaurar(d):
     os.makedirs(armado)
     try:
         avance("Descomprimiendo")
-        r = correr(["tar", "-xzf", origen, "-C", armado], 3600)
-        if r.returncode != 0:
+        try:
+            with gzip.open(origen, "rb") as gz, tarfile.open(fileobj=gz, mode="r|") as tar:
+                for entrada in tar:
+                    nombre = limpio(entrada.name)
+                    if not (entrada.isdir() or entrada.isfile()) or not nombre:
+                        raise Falla("El backup contiene enlaces o archivos no admitidos.")
+                    destino = os.path.join(armado, nombre)
+                    if entrada.isdir():
+                        os.makedirs(destino, exist_ok=True)
+                    else:
+                        os.makedirs(os.path.dirname(destino), exist_ok=True)
+                        with tar.extractfile(entrada) as f, open(destino, "xb") as g:
+                            shutil.copyfileobj(f, g)
+                        os.chmod(destino, entrada.mode & 0o777)
+                        os.utime(destino, (entrada.mtime, entrada.mtime))
+                # Verifica el final del gzip aunque tar haya terminado antes.
+                while gz.read(1 << 20):
+                    pass
+        except (tarfile.TarError, gzip.BadGzipFile, EOFError):
             raise Falla("El backup está dañado; no cambié nada.")
+        partes = set(os.listdir(armado))
+        if meta.get("tipo") not in ("mundo", "completo") or not partes or partes != set(meta.get("partes", partes)):
+            raise Falla("El backup está incompleto. No cambié nada.")
+        if meta["tipo"] == "mundo":
+            mundo = os.path.basename(carpeta_mundo(sid))
+            if partes - set(DEL_MUNDO) != {mundo} or not os.path.isdir(os.path.join(armado, mundo)):
+                raise Falla("Este backup no corresponde al mundo del servidor.")
         if tiene_contenido(sid):
             avance("Guardando cómo está ahora, por las dudas")
             backup_crear({"id": sid, "tipo": meta["tipo"] if os.path.isdir(carpeta_mundo(sid)) else "completo",
                           "nombre": "antes-de-restaurar"})
         avance("Restaurando")
-        viejas = []
+        viejas = DEL_MUNDO
         if meta["tipo"] == "completo":
             viejas = [n for n in os.listdir(ruta(sid, "data")) if n not in FUERA_DEL_COMPLETO]
         cambiar_por(sid, armado, viejas)
@@ -837,20 +894,20 @@ def limpiar(d):
         raise Falla("Ese jugador no es válido.")
     if que in ("jugadores", "nether", "end") and not os.path.isdir(mundo):
         raise Falla("Todavía no hay un mundo.")
-    completo = que in ("config", "todo")
+    completo = que in ("config", "todo") or (que == "mundo" and not os.path.isdir(mundo))
     if que != "instalacion" and (os.path.isdir(mundo) or (completo and tiene_contenido(sid))):
         avance("Haciendo un backup antes de borrar")
         backup_crear({"id": sid, "tipo": "completo" if completo else "mundo", "nombre": "antes-de-reiniciar"})
     avance("Borrando")
     if que == "jugadores":
         for c in DE_JUGADORES:
-            carpeta = os.path.join(mundo, c)
+            carpeta = ruta(mundo, c)
             for n in os.listdir(carpeta) if os.path.isdir(carpeta) else []:
                 if not uno or n.startswith(uno):
                     borrar(os.path.join(carpeta, n))
     elif que in DIMENSIONES:
         for c in DIMENSIONES[que]:
-            borrar(os.path.join(mundo, c))
+            borrar(ruta(mundo, c))
     elif que == "mundo":
         for n in os.listdir(mundo) if os.path.isdir(mundo) else []:
             if n != "datapacks":
@@ -865,7 +922,7 @@ def limpiar(d):
                 texto = f.read()
             escribir(propiedades, re.sub(r"^level-seed=.*$", "level-seed=", texto, flags=re.M))
     elif que == "config":
-        carpeta = os.path.join(data, "config")
+        carpeta = ruta(data, "config")
         for n in os.listdir(carpeta) if os.path.isdir(carpeta) else []:
             if n not in CONFIG_PROPIA:
                 borrar(os.path.join(carpeta, n))

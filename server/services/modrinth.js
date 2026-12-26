@@ -73,7 +73,7 @@ function archivoDe(version) {
 export async function conDependencias(proyectos, minecraft, yaEstan = []) {
   const vistos = new Set(yaEstan);
   for (const p of await pedir(`/projects?ids=${encodeURIComponent(JSON.stringify(DEL_CROSSPLAY))}`)) vistos.add(p.id);
-  const archivos = [];
+  const archivos = new Map();
   let faltan = proyectos.filter((p) => !vistos.has(p));
   while (faltan.length) {
     const tanda = [...new Set(faltan)];
@@ -81,13 +81,18 @@ export async function conDependencias(proyectos, minecraft, yaEstan = []) {
     const versiones = await enTandas(tanda, (p) => versionPara(p, minecraft));
     versiones.forEach((v, i) => {
       if (!v) throw new AppError(`No hay una versión compatible con Bedrock y Minecraft ${minecraft} de un mod que hace falta (${tanda[i]}).`, 409);
-      archivos.push(archivoDe(v));
+      const archivo = archivoDe(v);
+      const anterior = archivos.get(archivo.destino);
+      if (anterior && anterior.sha512 !== archivo.sha512) {
+        throw new AppError(`Dos mods distintos usan el nombre ${archivo.destino}. No se pueden instalar juntos.`, 409);
+      }
+      archivos.set(archivo.destino, archivo);
     });
     faltan = versiones.flatMap((v) => v.dependencies)
       .filter((d) => d.dependency_type === 'required' && d.project_id && !vistos.has(d.project_id))
       .map((d) => d.project_id);
   }
-  return archivos;
+  return [...archivos.values()];
 }
 
 /** De una lista de proyectos, cuáles existen para el servidor crossplay. */

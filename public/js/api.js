@@ -9,8 +9,8 @@ export async function pedir(ruta, { metodo = 'GET', datos } = {}) {
   } catch {
     throw new Error('El gestor está cerrado. Volvé a abrirlo desde el acceso directo.');
   }
-  const cuerpo = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(cuerpo.error || 'Algo salió mal.');
+  const cuerpo = await r.json().catch(() => { throw new Error('No se pudo leer la respuesta del gestor.'); });
+  if (!r.ok) throw new Error(cuerpo?.error || 'Algo salió mal.');
   return cuerpo;
 }
 
@@ -30,14 +30,17 @@ function subirUno(archivo, subida, alAvanzar) {
       try {
         r = JSON.parse(x.responseText);
       } catch { /* respuesta sin JSON: queda el mensaje genérico */ }
-      if (x.status === 200) resolve(r.subida);
-      else reject(new Error(r.error || 'No se pudo subir el archivo.'));
+      if (x.status === 200 && r?.subida) resolve(r.subida);
+      else reject(new Error(r?.error || 'No se pudo subir el archivo.'));
     };
     x.send(archivo);
   });
 }
 
 export async function subir(archivos, alAvanzar) {
+  if (new Set(archivos.map((a) => a.name)).size !== archivos.length) {
+    throw new Error('Hay dos archivos con el mismo nombre. Renombrá uno antes de subirlos.');
+  }
   const total = archivos.reduce((s, a) => s + a.size, 0) || 1;
   let hechos = 0;
   let subida = null;
