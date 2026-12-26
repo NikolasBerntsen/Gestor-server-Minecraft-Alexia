@@ -1,0 +1,139 @@
+import { vm } from '../ayudante.js';
+import { CONFIG, PUERTOS, SERVIDORES } from '../config.js';
+import { AppError } from '../errores.js';
+import { lanzar, tareaDe } from '../tareas.js';
+import { armarCompose, OPCIONES_INICIALES, validarMemoria, validarOpciones } from './compose.js';
+import { comparar, resolver } from './versiones.js';
+
+const MINUTOS = 60 * 1000;
+
+let ultimo = null;
+let pidiendo = null;
+
+export function buscar(id) {
+  if (!Object.hasOwn(SERVIDORES, id)) throw new AppError('Ese servidor no existe.', 404);
+  return SERVIDORES[id];
+}
+
+// También descarta la lectura en curso: pudo empezar antes del cambio.
+export const olvidarEstado = () => {
+  ultimo = null;
+  pidiendo = null;
+};
+
+async function leerVm() {
+  if (ultimo && Date.now() - ultimo.cuando < 3000) return ultimo.datos;
+  if (pidiendo) return pidiendo;
+  const lectura = vm('estado', { servidores: Object.keys(SERVIDORES) }, { timeout: 40000 });
+  pidiendo = lectura;
+  try {
+    const datos = await lectura;
+    if (pidiendo === lectura) ultimo = { datos, cuando: Date.now() };
+    return datos;
+  } finally {
+    if (pidiendo === lectura) pidiendo = null;
+  }
+}
+
+export async function verEstado() {
+  const datos = await leerVm();
+  return {
+    vm: { ...datos.vm, host: CONFIG.ssh.host },
+    servidores: datos.servidores.map((s) => ({
+      ...SERVIDORES[s.id],
+      ...s,
+      direccion: CONFIG.ssh.host,
+      puertos: PUERTOS,
+      crossplay: esCrossplay(SERVIDORES[s.id], s.config),
+      opciones: s.config?.opciones ?? OPCIONES_INICIALES,
+      tarea: tareaDe(s.id),
+    })),
+  };
+}
+
+function leerDeNuevo() {
+  olvidarEstado();
+  return leerVm();
+}
+
+const esCrossplay = (servidor, config) =>
+  servidor.tipo === 'fabric' || (servidor.tipo === 'vanilla' && Boolean(config?.crossplay));
+
+export async function armarConfig(id, pedido, actual) {
+  const servidor = buscar(id);
+  const minecraft = String(pedido.minecraft || '');
+  const forge = servidor.tipo === 'forge' ? String(pedido.forge || '') : null;
+  const crossplay = esCrossplay(servidor, pedido);
+  const { java } = await resolver(crossplay ? 'fabric' : servidor.tipo, minecraft, forge, actual?.crossplay && actual.minecraft);
+  return {
+    minecraft,
+    forge,
+    java,
+    crossplay,
+    consolas: crossplay && Boolean(pedido.consolas),
+    memoria: validarMemoria(pedido.memoria ?? servidor.memoria),
+    opciones: validarOpciones({ ...OPCIONES_INICIALES, ...pedido.opciones }),
+  };
+}
+
+export async function escribirConfig(id, config) {
+  await vm('guardar_config', { id, config, compose: armarCompose(buscar(id), config, CONFIG.eula) });
+  olvidarEstado();
+}
+
+/** Guarda versión y opciones. Con un mundo ya creado, cambiar la versión hace antes un backup completo. */
+export async function configurar(id, pedido) {
+  const actual = (await leerDeNuevo()).servidores.find((s) => s.id === id);
+  const config = await armarConfig(id, pedido, actual.config);
+  const cambia = actual.config && (actual.config.minecraft !== config.minecraft || actual.config.forge !== config.forge);
+  if (cambia && !['apagado', 'fallando'].includes(actual.estado)) {
+    throw new AppError('Apagá el servidor antes de cambiar la versión.', 409);
+  }
+  if (cambia && actual.hay_mundo && comparar(config.minecraft, actual.config.minecraft) < 0 && !pedido.aceptoBajar) {
+    throw new AppError('Minecraft no puede abrir un mundo con una versión más vieja que la que lo creó.', 409);
+  }
+  return lanzar(id, 'Guardando los ajustes', async (avisar) => {
+    if (cambia && actual.hay_mundo) {
+      await vm('backup_crear', { id, tipo: 'completo', nombre: `antes-de-${config.minecraft}` }, { timeout: 60 * MINUTOS, avisar });
+    }
+    await escribirConfig(id, config);
+    return { reiniciar: ['prendido', 'arrancando'].includes(actual.estado) };
+  });
+}
+
+export async function prender(id, { apagarOtros = false } = {}) {
+  buscar(id);
+  const { servidores } = await leerDeNuevo();
+  const propio = servidores.find((s) => s.id === id);
+  if (!propio.config) throw new AppError('Primero elegí la versión en Ajustes.', 409);
+  const otros = servidores.filter((s) => s.id !== id && s.estado !== 'apagado');
+  if (otros.length && !apagarOtros) {
+    throw new AppError(`${buscar(otros[0].id).nombre} está prendido y los dos usan la misma dirección. Apagalo primero.`, 409);
+  }
+  const apagar = otros.map((s) => s.id);
+  const ocupado = Object.keys(SERVIDORES).find((o) => o !== id && tareaDe(o));
+  if (ocupado) throw new AppError(`Esperá: ${buscar(ocupado).nombre} está ocupado con otra tarea.`, 409);
+  return conEstado(id, 'Prendiendo', (avisar) => vm('prender', { id, apagar }, { timeout: 20 * MINUTOS, avisar }));
+}
+
+export const apagar = (id) =>
+  conEstado(id, 'Apagando', (avisar) => vm('apagar', { id }, { timeout: 4 * MINUTOS, avisar }));
+
+export const reiniciar = (id) =>
+  conEstado(id, 'Reiniciando', async (avisar) => {
+    await vm('apagar', { id }, { timeout: 4 * MINUTOS, avisar });
+    await vm('prender', { id }, { timeout: 20 * MINUTOS, avisar });
+  });
+
+/** Lanza una tarea y descarta el estado guardado cuando termina. */
+export function conEstado(id, titulo, trabajo) {
+  buscar(id);
+  return lanzar(id, titulo, (avisar) => trabajo(avisar).finally(olvidarEstado));
+}
+
+export function enviarComando(id, comando) {
+  buscar(id);
+  const limpio = String(comando ?? '').replace(/[\r\n\0]/g, ' ').trim().replace(/^\//, '');
+  if (!limpio || limpio.length > 1000) throw new AppError('Escribí un comando.');
+  return vm('comando', { id, comando: limpio }, { timeout: 40000 });
+}

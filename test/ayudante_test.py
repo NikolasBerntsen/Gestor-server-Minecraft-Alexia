@@ -1,0 +1,209 @@
+"""python test/ayudante_test.py: prueba en una carpeta temporal lo que corre en la VM."""
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import zipfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server", "vm"))
+import ayudante as a  # noqa: E402
+
+
+def jar(modid, version="1.0", archivo="META-INF/mods.toml", extra=""):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr(archivo, 'modLoader="javafml"\n%s\n[[mods]]\nmodId="%s"\nversion="%s"\ndisplayName="Mod %s"\n'
+                            '[[dependencies.%s]]\nmodId="forge"\n' % (extra, modid, version, modid, modid))
+    return b.getvalue()
+
+
+class Prueba(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        a.RAIZ = self.tmp.name
+        a.corriendo = lambda sid: False
+        a.emitir = lambda *_: None
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def subir(self, archivos, nombre="pack.zip"):
+        a.subida_crear({"subida": "s"})
+        with zipfile.ZipFile(a.ruta(".subidas", "s", nombre), "w") as z:
+            for n, c in archivos.items():
+                z.writestr(n, c)
+
+    def test_paquete_con_carpeta_adentro(self):
+        self.subir({"Mi-mods/mods/uno.jar": jar("uno"), "Mi-mods/config/uno.toml": "x",
+                    "Mi-mods/world/level.dat": "x", "Mi-mods/run.sh": "x", "Mi-mods/server.properties": "x",
+                    "Mi-mods/forge-1.20.1-47.4.32-installer.jar": "x"})
+        r = a.pack_analizar({"subida": "s"})
+        self.assertEqual((r["mods"], r["minecraft"], r["forge"], r["carpetas"]), (1, "1.20.1", "47.4.32", ["config"]))
+        a.pack_aplicar({"id": "m", "subida": "s", "reemplazar": True})
+        self.assertEqual(sorted(os.listdir(a.ruta("m", "data"))), ["config", "mods"])
+        self.assertEqual(a.mods({"id": "m"})[0]["titulo"], "Mod uno")
+
+    def test_crossplay_acepta_fabric_y_rechaza_forge(self):
+        fabric = io.BytesIO()
+        with zipfile.ZipFile(fabric, "w") as z:
+            z.writestr("fabric.mod.json", json.dumps({"id": "uno", "name": "Uno", "version": "1", "environment": "client"}))
+        a.subida_crear({"subida": "s"})
+        for n, c in (("uno.jar", fabric.getvalue()), ("dos.jar", jar("dos"))):
+            with open(a.ruta(".subidas", "s", n), "wb") as f:
+                f.write(c)
+        r = a.mods_agregar({"id": "c", "tipo": "fabric", "subida": "s"})
+        self.assertEqual((r["agregados"], r["rechazados"]), (["uno.jar"], [{"archivo": "dos.jar", "cargador": "forge"}]))
+        m = a.mods({"id": "c", "huellas": True})[0]
+        self.assertEqual((m["solo_cliente"], m["sha1"]), (True, hashlib.sha1(fabric.getvalue()).hexdigest()))
+
+    def test_geyser_deja_entrar_sin_cuenta_de_java(self):
+        a.preparar_geyser("c")
+        r = a.ruta("c", "data", "config", "Geyser-Fabric", "config.yml")
+        with open(r, "w") as f:
+            f.write("bedrock:\n  port: 19132\njava:\n  auth-type: online\n")
+        a.preparar_geyser("c")
+        with open(r) as f:
+            self.assertEqual(f.read(), "bedrock:\n  port: 19132\njava:\n  auth-type: floodgate\n")
+
+    def armar_mundo(self):
+        uno, dos = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+        archivos = ["level.dat", "region/r.0.0.mca", "datapacks/x.zip", "DIM1/a", "DIM-1/a",
+                    "dimensions/minecraft/the_nether/a", "dimensions/minecraft/overworld/a"]
+        for u in (uno, dos):
+            archivos += ["playerdata/%s.dat" % u, "stats/%s.json" % u, "players/data/%s.dat" % u, "players/advancements/%s.json" % u]
+        for n in archivos:
+            r = os.path.join(a.ruta("m"), "data", "world", n)
+            os.makedirs(os.path.dirname(r), exist_ok=True)
+            open(r, "w").close()
+        for n, texto in (("server.properties", "level-seed=5\nlevel-name=world\n"), ("ops.json", "[]"),
+                         ("usercache.json", json.dumps([{"uuid": uno, "name": "Uno"}]))):
+            with open(a.ruta("m", "data", n), "w") as f:
+                f.write(texto)
+        self.copias = []
+        a.backup_crear = lambda d: self.copias.append(d["tipo"])
+        return uno, dos
+
+    def quedan(self):
+        base = a.ruta("m", "data", "world")
+        return sorted(os.path.relpath(os.path.join(c, n), base).replace(os.sep, "/") for c, _, l in os.walk(base) for n in l)
+
+    def test_reiniciar_un_jugador_y_despues_todos(self):
+        uno, dos = self.armar_mundo()
+        self.assertEqual({j["nombre"] for j in a.jugadores({"id": "m"})}, {"Uno", ""})
+        a.limpiar({"id": "m", "que": "jugadores", "jugador": uno})
+        self.assertFalse([n for n in self.quedan() if uno in n])
+        self.assertEqual(len([n for n in self.quedan() if dos in n]), 4)
+        a.limpiar({"id": "m", "que": "jugadores"})
+        self.assertEqual(len(self.quedan()), 7)
+        self.assertEqual(self.copias, ["mundo", "mundo"])
+        with self.assertRaises(a.Falla):
+            a.limpiar({"id": "m", "que": "jugadores", "jugador": "../x"})
+
+    def test_nether_y_mundo_nuevo(self):
+        self.armar_mundo()
+        a.limpiar({"id": "m", "que": "nether"})
+        self.assertFalse([n for n in self.quedan() if "nether" in n or "DIM-1" in n])
+        self.assertIn("DIM1/a", self.quedan())
+        a.limpiar({"id": "m", "que": "mundo"})
+        self.assertEqual(self.quedan(), ["datapacks/x.zip"])
+        self.assertTrue(os.path.exists(a.ruta("m", "data", "ops.json")))
+        with open(a.ruta("m", "data", "server.properties")) as f:
+            self.assertIn("level-seed=\n", f.read())
+
+    def test_no_reinicia_prendido(self):
+        self.armar_mundo()
+        a.corriendo = lambda sid: True
+        with self.assertRaises(a.Falla):
+            a.limpiar({"id": "m", "que": "todo"})
+
+    def test_descargar_mods_solo_lleva_los_activos(self):
+        os.makedirs(a.ruta("m", "data", "mods"))
+        for n, m in (("uno.jar", "uno"), ("dos.jar.disabled", "dos"), ("g.jar", "geyser-fabric")):
+            with open(a.ruta("m", "data", "mods", n), "wb") as f:
+                f.write(jar(m))
+        r = a.mods_empaquetar({"id": "m", "subida": "s", "leeme": "hola", "sin": ["geyser-fabric"]})
+        with zipfile.ZipFile(r["ruta"]) as z:
+            self.assertEqual(z.namelist(), ["mods/uno.jar", "LEEME.txt"])
+
+    def test_codigo_y_cuenta_para_consolas(self):
+        pide = "To sign in, use a web browser to open the page https://www.microsoft.com/link and enter the code ABCD1234 to authenticate."
+        self.assertEqual(a.cuenta_consolas(""), {"estado": "esperando"})
+        self.assertEqual(a.cuenta_consolas(pide), {"estado": "codigo", "codigo": "ABCD1234"})
+        entro = pide + "\n[Primary Session] Successfully authenticated as Bot (123)"
+        self.assertEqual(a.cuenta_consolas(entro), {"estado": "lista", "nombre": "Bot"})
+
+    def test_no_baja_mods_de_otro_sitio(self):
+        with self.assertRaises(a.Falla):
+            a.mods_bajar({"id": "c", "subida": "s", "archivos": [{"destino": "x.jar", "url": "https://otro.com/x.jar", "sha512": ""}]})
+
+    def test_reemplazar_y_sumar(self):
+        self.subir({"mods/uno.jar": jar("uno")})
+        a.pack_aplicar({"id": "m", "subida": "s", "reemplazar": True})
+        a.backup_crear = lambda d: None
+        self.subir({"mods/dos.jar": jar("dos")})
+        a.pack_aplicar({"id": "m", "subida": "s", "reemplazar": False})
+        self.assertEqual(len(a.mods({"id": "m"})), 2)
+        self.subir({"mods/tres.jar": jar("tres")})
+        a.pack_aplicar({"id": "m", "subida": "s", "reemplazar": True})
+        self.assertEqual([m["archivo"] for m in a.mods({"id": "m"})], ["tres.jar"])
+
+    def test_curseforge_sin_mods(self):
+        self.subir({"manifest.json": json.dumps({"manifestType": "minecraftModpack", "name": "P", "files": [{}, {}],
+                    "minecraft": {"version": "1.20.1", "modLoaders": [{"id": "forge-47.2.0"}]}})})
+        self.assertEqual(a.pack_analizar({"subida": "s"})["sin_bajar"], 2)
+        with self.assertRaises(a.Falla):
+            a.pack_aplicar({"id": "m", "subida": "s", "reemplazar": True})
+
+    def test_mrpack(self):
+        def indice(url, deps):
+            return json.dumps({"name": "P", "dependencies": deps, "files": [
+                {"path": "mods/x.jar", "downloads": [url], "hashes": {"sha512": hashlib.sha512(b"").hexdigest()}},
+                {"path": "mods/c.jar", "downloads": [url], "hashes": {"sha512": ""}, "env": {"server": "unsupported"}}]})
+        deps = {"minecraft": "1.20.1", "forge": "47.4.32"}
+        self.subir({"modrinth.index.json": indice("https://cdn.modrinth.com/x.jar", deps), "overrides/config/a": "1"})
+        r = a.pack_analizar({"subida": "s"})
+        self.assertEqual((r["mods"], r["forge"], r["carpetas"]), (1, "47.4.32", ["config"]))
+        self.subir({"modrinth.index.json": indice("https://malo.example/x.jar", deps)})
+        self.assertRaises(a.Falla, a.pack_analizar, {"subida": "s"})
+        self.subir({"modrinth.index.json": indice("https://cdn.modrinth.com/x.jar", {"minecraft": "1", "fabric-loader": "1"})})
+        self.assertRaises(a.Falla, a.pack_analizar, {"subida": "s"})
+
+    def test_rutas_peligrosas(self):
+        self.subir({"mods/a.jar": jar("a"), "../../fuera.txt": "x"})
+        self.assertRaises(a.Falla, a.pack_analizar, {"subida": "s"})
+        self.assertRaises(a.Falla, a.mods_borrar, {"id": "m", "archivos": ["../x.jar"]})
+        self.assertRaises(a.Falla, a.ruta, "..", "x")
+
+    def test_agregar_activar_borrar(self):
+        a.subida_crear({"subida": "s"})
+        for n, c in {"uno-1.jar": jar("uno"), "fab.jar": jar("f", archivo="fabric.mod.json"), "mal.jar": b"no"}.items():
+            with open(a.ruta(".subidas", "s", n), "wb") as f:
+                f.write(c)
+        r = a.mods_agregar({"id": "m", "subida": "s"})
+        self.assertEqual((r["agregados"], len(r["rechazados"])), (["uno-1.jar"], 2))
+        a.subida_crear({"subida": "s"})
+        with open(a.ruta(".subidas", "s", "uno-2.jar"), "wb") as f:
+            f.write(jar("uno", "2.0"))
+        self.assertEqual(a.mods_agregar({"id": "m", "subida": "s"})["reemplazados"], ["uno-1.jar"])
+        a.mods_activar({"id": "m", "archivos": ["uno-2.jar"], "activo": False})
+        self.assertEqual([m["activo"] for m in a.mods({"id": "m"})], [False, False])
+        a.mods_borrar({"id": "m", "archivos": ["uno-1.jar.disabled"]})
+        self.assertEqual(len(a.mods({"id": "m"})), 1)
+
+    def test_motivos(self):
+        linea = "\tMod §ejei§r requires §6mezz_config§r §o0.6.10 or above, and below 1.0.0§r\n"
+        self.assertEqual(a.motivos(linea * 2), ["A jei le falta mezz_config (0.6.10 or above, and below 1.0.0)."])
+        self.assertEqual(a.motivos("todo bien"), [])
+
+    def test_importar_mundo(self):
+        self.subir({"MiMundo/level.dat": "x", "MiMundo/region/r.0.0.mca": "y", "MiMundo/session.lock": "z"})
+        a.mundo_importar({"id": "m", "subida": "s"})
+        self.assertEqual(sorted(os.listdir(a.ruta("m", "data", "world"))), ["level.dat", "region"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,922 @@
+"""Corre en la VM (Python 3.8+, sin dependencias). Lo llama server/ayudante.js.
+
+Uso: ayudante.py CARPETA ACCION DATOS_EN_BASE64
+Escribe líneas "@P {avance}", "@R {resultado}" o "@E mensaje".
+"""
+import base64
+import concurrent.futures
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+RAIZ = ""
+
+# De un paquete de servidor no se copia nada que pise el mundo, el servidor instalado o los permisos.
+CARPETAS_IGNORADAS = {
+    "world", "world_nether", "world_the_end", "saves", "libraries", "versions", "logs", "crash-reports", "screenshots", "shaderpacks",
+    "backups", "simplebackups", "__macosx", "java", "jre", "jdk", "runtime", "cache", "downloads", "local",
+}
+HOSTS_MRPACK = {"cdn.modrinth.com", "github.com", "raw.githubusercontent.com", "gitlab.com"}
+SOLO_CLIENTE = {"oculus", "rubidium", "optifine", "magnesium"}
+DEL_MUNDO = ["ops.json", "whitelist.json", "banned-players.json", "banned-ips.json"]
+FUERA_DEL_COMPLETO = ["libraries", "logs", "crash-reports", "cache", "versions", ".cache"]
+
+
+class Falla(Exception):
+    pass
+
+
+def emitir(marca, dato):
+    print("@%s %s" % (marca, json.dumps(dato, ensure_ascii=True)), flush=True)
+
+
+def avance(msg, pct=None):
+    emitir("P", {"msg": msg, "pct": pct})
+
+
+def ruta(*partes):
+    base = os.path.realpath(RAIZ)
+    r = os.path.realpath(os.path.join(base, *partes))
+    if not r.startswith(base + os.sep):
+        raise Falla("Ruta inválida.")
+    return r
+
+
+def nombre_simple(n):
+    if not n or n in (".", "..") or "/" in n or "\\" in n or "\0" in n:
+        raise Falla("Nombre de archivo inválido.")
+    return n
+
+
+def correr(args, timeout=60, **kw):
+    return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+                          universal_newlines=True, **kw)
+
+
+def contenedor(sid):
+    return "mc-" + sid
+
+
+def leer_json(r, defecto=None):
+    try:
+        with open(r, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return defecto
+
+
+def escribir(r, texto):
+    parcial = r + ".parcial"
+    with open(parcial, "w", encoding="utf-8") as f:
+        f.write(texto)
+    os.replace(parcial, r)
+
+
+def corriendo(sid):
+    r = correr(["docker", "inspect", "-f", "{{.State.Running}}", contenedor(sid)])
+    return r.returncode == 0 and r.stdout.strip() == "true"
+
+
+def exigir_apagado(sid):
+    if corriendo(sid):
+        raise Falla("Primero apagá el servidor.")
+
+
+def rcon(sid, *cmd, timeout=15):
+    return correr(["docker", "exec", contenedor(sid), "rcon-cli"] + list(cmd), timeout)
+
+
+# ---------------------------------------------------------------- estado
+
+def motivos(texto):
+    """Busca en los logs por qué no arranca. Devuelve frases para mostrar, sin repetir."""
+    texto = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]|§.|\r", "", texto)
+    frases = []
+    for mod, pide, version in re.findall(r"Mod (\S+) requires (\S+) ([^\n]+)", texto):
+        frases.append("A %s le falta %s (%s)." % (mod, pide, version.strip()))
+    if "OutOfMemoryError" in texto:
+        frases.append("Se quedó sin memoria: subila en Ajustes.")
+    if re.search(r"invalid dist DEDICATED_SERVER|net/minecraft/client/", texto):
+        frases.append("Hay un mod que es solo para el jugador: buscá su nombre en la consola y desactivalo.")
+    return list(dict.fromkeys(frases))[:6]
+
+
+def estado_de(sid):
+    datos = {"id": sid, "config": leer_json(ruta(sid, "gestor.json")), "estado": "apagado", "jugadores": None,
+             "hay_mundo": os.path.isfile(os.path.join(carpeta_mundo(sid), "level.dat"))}
+    r = correr(["docker", "inspect", contenedor(sid)])
+    if r.returncode != 0:
+        return datos
+    ficha = json.loads(r.stdout)[0]
+    st = ficha["State"]
+    sano = (st.get("Health") or {}).get("Status") == "healthy"
+    if st.get("Restarting") or (st["Running"] and ficha["RestartCount"] > 0 and not sano):
+        datos["estado"] = "fallando"
+    elif st["Running"]:
+        datos["estado"] = "prendido" if sano else "arrancando"
+        datos["desde"] = st["StartedAt"]
+    elif st["ExitCode"] not in (0, 130, 137, 143):
+        datos["estado"] = "fallando"
+    if datos["estado"] == "fallando":
+        logs = correr(["docker", "logs", "--tail", "600", contenedor(sid)])
+        datos["motivos"] = motivos(logs.stdout + logs.stderr)
+    if datos["estado"] == "prendido" and (datos["config"] or {}).get("consolas"):
+        logs = correr(["docker", "logs", "--since", st["StartedAt"], contenedor(sid)])
+        datos["consolas"] = cuenta_consolas(logs.stdout + logs.stderr)
+    if datos["estado"] == "prendido":
+        try:
+            # "There are 1 of a max of 10 players online: a" o, en versiones viejas, "There are 1/10 players online:"
+            m = re.search(r"(\d+)\D+?(\d+) players online:?\s*(.*)", rcon(sid, "list", timeout=6).stdout, re.S)
+            if m:
+                nombres = re.sub(r"\x1b\[[0-9;]*m|§.", "", m.group(3))
+                datos["jugadores"] = {"conectados": int(m.group(1)), "maximo": int(m.group(2)),
+                                      "nombres": [n.strip() for n in nombres.split(",") if n.strip()]}
+        except subprocess.TimeoutExpired:
+            pass
+    return datos
+
+
+def consumo():
+    r = correr(["docker", "stats", "--no-stream", "--format", "{{json .}}"], 20)
+    usos = {}
+    for linea in r.stdout.splitlines():
+        d = json.loads(linea)
+        usos[d["Name"]] = {"cpu": d["CPUPerc"], "ram": d["MemUsage"].split(" / ")[0]}
+    return usos
+
+
+def estado(d):
+    mem = {}
+    with open("/proc/meminfo") as f:
+        for linea in f:
+            clave, valor = linea.split(":")
+            mem[clave] = int(valor.split()[0]) * 1024
+    disco = shutil.disk_usage(RAIZ)
+    with concurrent.futures.ThreadPoolExecutor() as ex:
+        usos = ex.submit(consumo)
+        servidores = list(ex.map(estado_de, d["servidores"]))
+        usos = usos.result()
+    for s in servidores:
+        s["uso"] = usos.get(contenedor(s["id"]))
+    return {"servidores": servidores,
+            "vm": {"ram_total": mem["MemTotal"], "ram_libre": mem["MemAvailable"], "nucleos": os.cpu_count(),
+                   "disco_total": disco.total, "disco_libre": disco.free}}
+
+
+def guardar_config(d):
+    carpeta = ruta(d["id"])
+    os.makedirs(os.path.join(carpeta, "data"), exist_ok=True)
+    escribir(os.path.join(carpeta, "compose.json"), json.dumps(d["compose"], indent=2))
+    escribir(os.path.join(carpeta, ".env"), "UID_VM=%d\nGID_VM=%d\n" % (os.getuid(), os.getgid()))
+    escribir(os.path.join(carpeta, "gestor.json"), json.dumps(d["config"], indent=2, ensure_ascii=False))
+    return True
+
+
+# ---------------------------------------------------------------- prender y apagar
+
+def compose(sid, *args, timeout=900):
+    r = correr(["docker", "compose", "-p", contenedor(sid), "-f", "compose.json"] + list(args), timeout,
+               cwd=ruta(sid))
+    if r.returncode != 0:
+        lineas = [l for l in r.stderr.strip().splitlines() if l.strip()]
+        raise Falla("Docker no pudo: " + (lineas[-1] if lineas else "error desconocido"))
+
+
+def preparar_geyser(sid):
+    """Con Floodgate, Bedrock entra con su cuenta de Xbox y no necesita comprar Java. Geyser completa el resto."""
+    r = ruta(sid, "data", "config", "Geyser-Fabric", "config.yml")
+    texto = "java:\n  auth-type: floodgate\n"
+    if os.path.isfile(r):
+        with open(r, encoding="utf-8") as f:
+            texto = re.sub(r"^(\s*auth-type:).*$", r"\1 floodgate", f.read(), flags=re.M)
+    os.makedirs(os.path.dirname(r), exist_ok=True)
+    escribir(r, texto)
+
+
+def preparar_consolas():
+    """Baja MCXboxBroadcast, que muestra el servidor como partida de un amigo: las consolas no aceptan una IP."""
+    carpeta = ruta("consolas")
+    os.makedirs(os.path.join(carpeta, "mcxboxbroadcast"), exist_ok=True)
+    jar = os.path.join(carpeta, "MCXboxBroadcastExtension.jar")
+    try:
+        pedido = urllib.request.Request("https://api.github.com/repos/MCXboxBroadcast/Broadcaster/releases/latest",
+                                        headers={"User-Agent": "gestor-minecraft"})
+        with urllib.request.urlopen(pedido, timeout=20) as r:
+            archivo = next(a for a in json.load(r)["assets"] if a["name"] == "MCXboxBroadcastExtension.jar")
+        huella = archivo["digest"].split(":")[1]
+        if os.path.isfile(jar) and hash_de(jar, "sha256") == huella:
+            return
+        if not archivo["browser_download_url"].startswith("https://github.com/MCXboxBroadcast/Broadcaster/"):
+            raise Falla("El complemento para consolas apunta a un sitio no permitido.")
+        urllib.request.urlretrieve(archivo["browser_download_url"], jar + ".parcial")
+        if hash_de(jar + ".parcial", "sha256") != huella:
+            os.remove(jar + ".parcial")
+            raise Falla("El complemento para consolas llegó dañado. Probá de nuevo.")
+        os.replace(jar + ".parcial", jar)
+    except (OSError, StopIteration, KeyError, AttributeError):
+        # Sin conexión con GitHub alcanza con el que ya estaba.
+        if not os.path.isfile(jar):
+            raise Falla("No se pudo bajar el complemento para consolas. Probá en un rato.")
+
+
+def cuenta_consolas(texto):
+    """Lee en los logs si la cuenta para consolas está vinculada o qué código espera."""
+    texto = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", texto)
+    estado = {"estado": "esperando"}
+    for linea in texto.splitlines():
+        codigo = re.search(r"enter the code (\w+) to authenticate", linea)
+        if codigo:
+            estado = {"estado": "codigo", "codigo": codigo.group(1)}
+        elif re.search(r"Successfully authenticated as|Creation of Xbox LIVE session was successful", linea):
+            nombre = re.search(r"Successfully authenticated as (.+?) \(", linea)
+            estado = {"estado": "lista", "nombre": nombre.group(1) if nombre else estado.get("nombre")}
+    return estado
+
+
+def prender(d):
+    if not os.path.isfile(ruta(d["id"], "compose.json")):
+        raise Falla("Primero elegí la versión en Ajustes.")
+    for otro in d.get("apagar", []):
+        avance("Apagando el otro servidor y guardando su mundo")
+        apagar({"id": otro})
+    avance("Descargando lo necesario (la primera vez tarda)")
+    compose(d["id"], "pull", "--quiet")
+    config = leer_json(ruta(d["id"], "gestor.json")) or {}
+    if config.get("crossplay"):
+        preparar_geyser(d["id"])
+    if config.get("consolas"):
+        avance("Preparando la entrada para consolas")
+        preparar_consolas()
+    avance("Prendiendo")
+    compose(d["id"], "up", "-d", "--force-recreate")
+    return True
+
+
+def apagar(d):
+    if os.path.isfile(ruta(d["id"], "compose.json")):
+        avance("Guardando el mundo y apagando")
+        compose(d["id"], "stop", timeout=180)
+    return True
+
+
+def comando(d):
+    if not corriendo(d["id"]):
+        raise Falla("El servidor está apagado.")
+    r = rcon(d["id"], d["comando"], timeout=30)
+    if r.returncode != 0:
+        raise Falla("El servidor todavía no acepta comandos. Esperá a que termine de arrancar.")
+    return r.stdout.strip()
+
+
+# ---------------------------------------------------------------- mods
+
+def campo(texto, clave):
+    m = re.search(r'^\s*%s\s*=\s*(?:"([^"\n]*)"|\'([^\'\n]*)\')' % clave, texto, re.M)
+    return (m.group(1) or m.group(2) or "") if m else ""
+
+
+def info_mod(archivo):
+    """Lee id, nombre, versión y cargador de un .jar (ruta u objeto de archivo)."""
+    info = {"id": "", "titulo": "", "version": "", "cargador": "desconocido", "solo_cliente": False}
+    try:
+        with zipfile.ZipFile(archivo) as z:
+            nombres = set(z.namelist())
+
+            def leer(n):
+                return z.read(n).decode("utf-8", "replace")
+
+            toml = next((n for n in ("META-INF/mods.toml", "META-INF/neoforge.mods.toml") if n in nombres), None)
+            if toml:
+                texto = leer(toml)
+                bloque = texto.split("[[mods]]", 1)[-1].split("[[dependencies", 1)[0]
+                info.update(id=campo(bloque, "modId"), titulo=campo(bloque, "displayName"),
+                            version=campo(bloque, "version"),
+                            cargador="neoforge" if "neoforge" in toml else "forge",
+                            solo_cliente=bool(re.search(r"^\s*clientSideOnly\s*=\s*true", texto, re.M)))
+                if "${" in info["version"]:
+                    m = None
+                    if "META-INF/MANIFEST.MF" in nombres:
+                        m = re.search(r"^Implementation-Version:\s*(.+)$", leer("META-INF/MANIFEST.MF"), re.M)
+                    info["version"] = m.group(1).strip() if m else ""
+            elif "mcmod.info" in nombres:
+                info["cargador"] = "forge"
+                datos = json.loads(leer("mcmod.info"), strict=False)
+                lista = datos.get("modList", []) if isinstance(datos, dict) else datos
+                if lista:
+                    info.update(id=str(lista[0].get("modid", "")), titulo=str(lista[0].get("name", "")),
+                                version=str(lista[0].get("version", "")))
+            elif "fabric.mod.json" in nombres or "quilt.mod.json" in nombres:
+                info["cargador"] = "fabric"
+                if "fabric.mod.json" in nombres:
+                    datos = json.loads(leer("fabric.mod.json"), strict=False)
+                    info.update(id=str(datos.get("id", "")), titulo=str(datos.get("name", "")),
+                                version=str(datos.get("version", "")), solo_cliente=datos.get("environment") == "client")
+    except zipfile.BadZipFile:
+        info["cargador"] = "roto"
+    except (ValueError, KeyError, AttributeError, TypeError):
+        pass
+    if info["id"].lower() in SOLO_CLIENTE:
+        info["solo_cliente"] = True
+    return info
+
+
+def cargadores_ajenos(tipo):
+    return {"roto", "forge", "neoforge", "fabric"} - {tipo}
+
+
+def hash_de(archivo, tipo="sha1"):
+    h = hashlib.new(tipo)
+    with open(archivo, "rb") as f:
+        for bloque in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloque)
+    return h.hexdigest()
+
+
+def es_mod(n):
+    return n.lower().endswith((".jar", ".jar.disabled"))
+
+
+def mods(d):
+    carpeta = ruta(d["id"], "data", "mods")
+    if not os.path.isdir(carpeta):
+        return []
+    lista = []
+    for n in sorted(os.listdir(carpeta), key=str.lower):
+        completa = os.path.join(carpeta, n)
+        if es_mod(n) and os.path.isfile(completa):
+            lista.append(dict(info_mod(completa), archivo=n, activo=n.lower().endswith(".jar"),
+                              tamano=os.path.getsize(completa)))
+            if d.get("huellas"):
+                lista[-1]["sha1"] = hash_de(completa)
+    return lista
+
+
+def mods_activar(d):
+    carpeta = ruta(d["id"], "data", "mods")
+    for n in d["archivos"]:
+        nombre_simple(n)
+        base = n[:-len(".disabled")] if n.endswith(".disabled") else n
+        destino = base if d["activo"] else base + ".disabled"
+        if n != destino:
+            os.replace(os.path.join(carpeta, n), os.path.join(carpeta, destino))
+    return True
+
+
+def mods_borrar(d):
+    for n in d["archivos"]:
+        if not es_mod(nombre_simple(n)):
+            raise Falla("Eso no es un mod.")
+        os.remove(ruta(d["id"], "data", "mods", n))
+    return True
+
+
+def mods_empaquetar(d):
+    """Arma un .zip con los mods activos para que cada jugador los copie en su PC."""
+    activos = [m["archivo"] for m in mods(d) if m["activo"] and m["id"] not in d["sin"]]
+    if not activos:
+        raise Falla("No hay mods activos para descargar.")
+    carpeta = ruta(".subidas", nombre_simple(d["subida"]))
+    os.makedirs(carpeta, exist_ok=True)
+    final = os.path.join(carpeta, "mods.zip")
+    # Los .jar ya vienen comprimidos.
+    with zipfile.ZipFile(final, "w", zipfile.ZIP_STORED) as z:
+        for n in activos:
+            z.write(ruta(d["id"], "data", "mods", n), "mods/" + n)
+        z.writestr("LEEME.txt", d["leeme"].replace("\n", "\r\n").encode("utf-8-sig"))
+    return {"ruta": final, "tamano": os.path.getsize(final)}
+
+
+def mods_agregar(d):
+    origen = ruta(".subidas", nombre_simple(d["subida"]))
+    destino = ruta(d["id"], "data", "mods")
+    os.makedirs(destino, exist_ok=True)
+    actuales = [m for m in mods(d) if m["activo"] and m["id"]]
+    agregados, reemplazados, rechazados = [], [], []
+    ajenos = cargadores_ajenos(d.get("tipo", "forge"))
+    for n in sorted(os.listdir(origen)):
+        nuevo = info_mod(os.path.join(origen, n))
+        if not n.lower().endswith(".jar") or nuevo["cargador"] in ajenos:
+            rechazados.append({"archivo": n, "cargador": nuevo["cargador"]})
+            continue
+        # No arranca con dos versiones del mismo mod: la anterior queda desactivada.
+        for viejo in actuales:
+            if viejo["id"] == nuevo["id"] and viejo["archivo"] != n:
+                os.replace(os.path.join(destino, viejo["archivo"]),
+                           os.path.join(destino, viejo["archivo"] + ".disabled"))
+                reemplazados.append(viejo["archivo"])
+        actuales = [m for m in actuales if m["archivo"] not in reemplazados]
+        shutil.move(os.path.join(origen, n), os.path.join(destino, n))
+        agregados.append(n)
+    shutil.rmtree(origen, ignore_errors=True)
+    return {"agregados": agregados, "reemplazados": reemplazados, "rechazados": rechazados}
+
+
+def mods_bajar(d):
+    carpeta = ruta(".subidas", nombre_simple(d["subida"]))
+    os.makedirs(carpeta, exist_ok=True)
+    try:
+        for i, a in enumerate(d["archivos"], 1):
+            avance("Bajando mods (%d de %d)" % (i, len(d["archivos"])), 100 * (i - 1) // len(d["archivos"]))
+            url = urllib.parse.urlparse(a["url"])
+            if url.scheme != "https" or url.hostname != "cdn.modrinth.com":
+                raise Falla("Modrinth apunta a un sitio no permitido.")
+            bajar_verificado(a, os.path.join(carpeta, nombre_simple(a["destino"])))
+        return mods_agregar(d)
+    finally:
+        shutil.rmtree(carpeta, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- modpacks
+
+def archivo_subido(d):
+    carpeta = ruta(".subidas", nombre_simple(d["subida"]))
+    archivos = os.listdir(carpeta) if os.path.isdir(carpeta) else []
+    if len(archivos) != 1:
+        raise Falla("No encuentro el archivo subido. Volvé a cargarlo.")
+    return os.path.join(carpeta, archivos[0])
+
+
+def abrir_zip(r):
+    try:
+        return zipfile.ZipFile(r)
+    except zipfile.BadZipFile:
+        raise Falla("El archivo no es un .zip válido o llegó incompleto.")
+
+
+def limpio(n):
+    n = n.replace("\\", "/")
+    partes = [p for p in n.split("/") if p not in ("", ".")]
+    if ".." in partes or n.startswith("/") or re.match(r"^[A-Za-z]:", n):
+        raise Falla("El archivo trae rutas peligrosas; no lo instalo.")
+    return "/".join(partes)
+
+
+def entradas(z):
+    return {limpio(i.filename): i for i in z.infolist() if not i.is_dir() and not i.filename.endswith("\\")}
+
+
+def raiz_pack(nombres):
+    """Carpeta del zip que contiene mods/, aunque venga adentro de otra."""
+    hallazgos = (re.match(r"^((?:[^/]+/){0,3}?)mods/[^/]+\.jar$", n) for n in nombres)
+    candidatas = {m.group(1) for m in hallazgos if m}
+    return min(candidatas, key=lambda c: c.count("/")) if candidatas else None
+
+
+def se_copia(rel):
+    if "/" not in rel:
+        return rel == "server-icon.png"
+    primera = rel.split("/")[0].lower()
+    return not (primera in CARPETAS_IGNORADAS or primera.startswith("."))
+
+
+def leer_pack(z, tipo="forge"):
+    """Traduce cualquier formato de modpack a {copiar: {destino: entrada}, bajar: [...]}."""
+    arch = entradas(z)
+    p = {"formato": "", "nombre": "", "minecraft": "", "forge": "", "copiar": {}, "bajar": [], "sin_bajar": 0}
+
+    def capas(prefijos):
+        for pre in prefijos:
+            for n in arch:
+                if n.startswith(pre) and se_copia(n[len(pre):]):
+                    p["copiar"][n[len(pre):]] = arch[n]
+
+    if "modrinth.index.json" in arch:
+        idx = json.loads(z.read(arch["modrinth.index.json"]).decode("utf-8"))
+        deps = idx.get("dependencies", {})
+        clave = "fabric-loader" if tipo == "fabric" else "forge"
+        if clave not in deps:
+            otro = next((k for k in deps if k != "minecraft"), "otro cargador")
+            raise Falla("Este modpack es para %s y este modo usa %s." % (otro.replace("-loader", ""), tipo.capitalize()))
+        p.update(formato="Modrinth", nombre=idx.get("name", ""), minecraft=deps.get("minecraft", ""),
+                 forge=deps.get("forge", ""))
+        for f in idx.get("files", []):
+            if f.get("env", {}).get("server") == "unsupported":
+                continue
+            destino = limpio(f["path"])
+            url = next((u for u in f["downloads"] if urllib.parse.urlparse(u).scheme == "https"
+                        and urllib.parse.urlparse(u).hostname in HOSTS_MRPACK), None)
+            if not url:
+                raise Falla("El modpack pide bajar un archivo de un sitio no permitido: " + destino)
+            if se_copia(destino):
+                p["bajar"].append({"destino": destino, "url": url, "sha512": f["hashes"]["sha512"]})
+        capas(["overrides/", "server-overrides/"])
+        return p
+
+    if "manifest.json" in arch:
+        m = json.loads(z.read(arch["manifest.json"]).decode("utf-8-sig"))
+        if m.get("manifestType") == "minecraftModpack":
+            mc = m.get("minecraft", {})
+            cargador = next((l["id"] for l in mc.get("modLoaders", [])), "")
+            if not cargador.startswith(tipo + "-"):
+                raise Falla("Este modpack es para %s y este modo usa %s." % (cargador or "otro cargador", tipo.capitalize()))
+            p.update(formato="CurseForge", nombre=m.get("name", ""), minecraft=mc.get("version", ""),
+                     forge=cargador[len("forge-"):] if tipo == "forge" else "")
+            capas([m.get("overrides", "overrides").strip("/") + "/"])
+            p["sin_bajar"] = len(m.get("files", []))
+            return p
+
+    pre = raiz_pack(arch)
+    if pre is not None:
+        p["formato"] = "Paquete con carpeta mods"
+        p["nombre"] = pre.rstrip("/").split("/")[-1]
+        capas([pre])
+        for n in arch:
+            v = re.search(r"forge-(\d+\.\d+(?:\.\d+)?)-(\d+(?:\.\d+)+)", n)
+            if v and "/mods/" not in "/" + n:
+                p.update(minecraft=v.group(1), forge=v.group(2))
+                break
+        return p
+
+    sueltos = [n for n in arch if n.lower().endswith(".jar")]
+    if not sueltos:
+        raise Falla("No encontré mods adentro del archivo.")
+    p["formato"] = "Mods sueltos"
+    p["copiar"] = {"mods/" + n.split("/")[-1]: arch[n] for n in sueltos}
+    return p
+
+
+def es_jar_de_mod(n):
+    return bool(re.match(r"^mods/[^/]+\.jar$", n, re.I))
+
+
+def pack_analizar(d):
+    tipo = d.get("tipo", "forge")
+    with abrir_zip(archivo_subido(d)) as z:
+        p = leer_pack(z, tipo)
+        jars = [n for n in p["copiar"] if es_jar_de_mod(n)]
+        otros, cliente = [], []
+        for n in jars:
+            i = info_mod(io.BytesIO(z.read(p["copiar"][n])))
+            if i["cargador"] in cargadores_ajenos(tipo):
+                otros.append(n.split("/")[-1])
+            elif i["solo_cliente"]:
+                cliente.append(n.split("/")[-1])
+    carpetas = sorted({n.split("/")[0] for n in p["copiar"] if "/" in n} - {"mods"})
+    return {"formato": p["formato"], "nombre": p["nombre"], "minecraft": p["minecraft"], "forge": p["forge"],
+            "mods": len(jars) + sum(es_jar_de_mod(b["destino"]) for b in p["bajar"]),
+            "carpetas": carpetas, "otro_cargador": otros, "solo_cliente": cliente, "sin_bajar": p["sin_bajar"]}
+
+
+def bajar_verificado(item, destino):
+    pedido = urllib.request.Request(urllib.parse.quote(item["url"], safe="%/:=&?~#+!$,;'@()*[]"),
+                                    headers={"User-Agent": "gestor-minecraft"})
+    h = hashlib.sha512()
+    with urllib.request.urlopen(pedido, timeout=60) as r, open(destino, "wb") as f:
+        for bloque in iter(lambda: r.read(1 << 18), b""):
+            h.update(bloque)
+            f.write(bloque)
+    if h.hexdigest() != item["sha512"]:
+        raise Falla("Llegó dañado " + item["destino"] + ". Probá de nuevo.")
+
+
+def pack_aplicar(d):
+    sid = d["id"]
+    exigir_apagado(sid)
+    origen = archivo_subido(d)
+    armado = ruta(sid, ".armado")
+    shutil.rmtree(armado, ignore_errors=True)
+    data = ruta(sid, "data")
+    os.makedirs(data, exist_ok=True)
+    try:
+        # Se arma todo aparte y recién al final se cambia: si algo falla, el servidor queda como estaba.
+        with abrir_zip(origen) as z:
+            p = leer_pack(z, d.get("tipo", "forge"))
+            if p["sin_bajar"]:
+                raise Falla("Ese .zip de CurseForge no trae los mods adentro.")
+            for i, (rel, entrada) in enumerate(p["copiar"].items()):
+                destino = os.path.join(armado, rel)
+                os.makedirs(os.path.dirname(destino), exist_ok=True)
+                with z.open(entrada) as f, open(destino, "wb") as g:
+                    shutil.copyfileobj(f, g)
+                if i % 50 == 0:
+                    avance("Acomodando archivos", 40 * i // max(1, len(p["copiar"])))
+        for b in p["bajar"]:
+            os.makedirs(os.path.dirname(os.path.join(armado, b["destino"])), exist_ok=True)
+        with concurrent.futures.ThreadPoolExecutor(6) as ex:
+            pedidos = [ex.submit(bajar_verificado, b, os.path.join(armado, b["destino"])) for b in p["bajar"]]
+            for i, f in enumerate(concurrent.futures.as_completed(pedidos), 1):
+                f.result()
+                avance("Bajando mods (%d de %d)" % (i, len(pedidos)), 40 + 40 * i // len(pedidos))
+
+        if tiene_contenido(sid):
+            avance("Haciendo un backup antes de cambiar nada", 85)
+            backup_crear({"id": sid, "tipo": "completo", "nombre": "antes-del-modpack"})
+        avance("Instalando", 95)
+        if d["reemplazar"]:
+            for n in os.listdir(armado):
+                if os.path.isdir(os.path.join(armado, n)):
+                    shutil.rmtree(os.path.join(data, n), ignore_errors=True)
+            shutil.rmtree(os.path.join(data, "mods"), ignore_errors=True)
+        for carpeta, _, archivos in os.walk(armado):
+            rel = os.path.relpath(carpeta, armado)
+            os.makedirs(os.path.join(data, rel), exist_ok=True)
+            for a in archivos:
+                os.replace(os.path.join(carpeta, a), os.path.join(data, rel, a))
+        shutil.rmtree(os.path.dirname(origen), ignore_errors=True)
+        return {"minecraft": p["minecraft"], "forge": p["forge"], "mods": len(mods(d))}
+    finally:
+        shutil.rmtree(armado, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- mundo y backups
+
+def carpeta_mundo(sid):
+    nombre = "world"
+    try:
+        with open(ruta(sid, "data", "server.properties"), encoding="utf-8") as f:
+            m = re.search(r"^level-name=(.+)$", f.read(), re.M)
+            if m:
+                nombre = m.group(1).strip()
+    except FileNotFoundError:
+        pass
+    return ruta(sid, "data", nombre)
+
+
+def tiene_contenido(sid):
+    return os.path.isdir(carpeta_mundo(sid)) or os.path.isdir(ruta(sid, "data", "mods"))
+
+
+def backup_crear(d):
+    sid, tipo = d["id"], d["tipo"]
+    data = ruta(sid, "data")
+    if tipo == "completo":
+        partes = [n for n in sorted(os.listdir(data)) if n not in FUERA_DEL_COMPLETO] if os.path.isdir(data) else []
+    else:
+        mundo = os.path.basename(carpeta_mundo(sid))
+        partes = [n for n in [mundo] + DEL_MUNDO if os.path.exists(os.path.join(data, n))]
+        if mundo not in partes:
+            raise Falla("Todavía no hay un mundo para guardar.")
+    if not partes:
+        raise Falla("Todavía no hay nada para guardar.")
+    carpeta = ruta("backups", sid)
+    os.makedirs(carpeta, exist_ok=True)
+    etiqueta = re.sub(r"[^\w-]+", "-", d.get("nombre") or tipo).strip("-")[:40] or tipo
+    archivo = "%s_%s.tar.gz" % (time.strftime("%Y%m%d-%H%M%S", time.gmtime()), etiqueta)
+    final = os.path.join(carpeta, archivo)
+    prendido = corriendo(sid)
+    if prendido:
+        avance("Pausando el guardado del mundo")
+        if rcon(sid, "save-off").returncode != 0:
+            raise Falla("El servidor está arrancando. Esperá a que termine y probá de nuevo.")
+    try:
+        if prendido:
+            rcon(sid, "save-all flush", timeout=120)
+        avance("Comprimiendo")
+        r = correr(["tar", "-I", "gzip -1", "-cf", final + ".parcial", "-C", data, "--"] + partes, 3600)
+        # tar devuelve 1 si un archivo cambió mientras lo leía (los logs, por ejemplo): el backup sirve igual.
+        if r.returncode > 1:
+            raise Falla("No se pudo comprimir: " + (r.stderr.strip().splitlines() or ["error desconocido"])[-1])
+        os.replace(final + ".parcial", final)
+    finally:
+        if prendido:
+            rcon(sid, "save-on")
+        if os.path.exists(final + ".parcial"):
+            os.remove(final + ".parcial")
+    escribir(final + ".json", json.dumps({"tipo": tipo, "partes": partes, "nombre": d.get("nombre") or "",
+                                          "config": leer_json(ruta(sid, "gestor.json"))}, ensure_ascii=False))
+    return {"archivo": archivo}
+
+
+def backups(d):
+    carpeta = ruta("backups", d["id"])
+    lista = []
+    for n in sorted(os.listdir(carpeta), reverse=True) if os.path.isdir(carpeta) else []:
+        if n.endswith(".tar.gz"):
+            meta = leer_json(os.path.join(carpeta, n + ".json"), {})
+            st = os.stat(os.path.join(carpeta, n))
+            lista.append({"archivo": n, "tamano": st.st_size, "fecha": int(st.st_mtime * 1000),
+                          "tipo": meta.get("tipo", ""), "nombre": meta.get("nombre", ""),
+                          "version": (meta.get("config") or {}).get("minecraft", "")})
+    return lista
+
+
+def ruta_backup(d):
+    if not nombre_simple(d["archivo"]).endswith(".tar.gz"):
+        raise Falla("Eso no es un backup.")
+    r = ruta("backups", d["id"], d["archivo"])
+    if not os.path.isfile(r):
+        raise Falla("Ese backup ya no existe.")
+    return r
+
+
+def backup_ruta(d):
+    r = ruta_backup(d)
+    return {"ruta": r, "tamano": os.path.getsize(r)}
+
+
+def backup_borrar(d):
+    r = ruta_backup(d)
+    os.remove(r)
+    if os.path.exists(r + ".json"):
+        os.remove(r + ".json")
+    return True
+
+
+def cambiar_por(sid, nuevo, partes_viejas):
+    """Reemplaza en data/ las partes viejas por lo que hay en `nuevo`."""
+    data = ruta(sid, "data")
+    for n in set(partes_viejas) | set(os.listdir(nuevo)):
+        r = os.path.join(data, n)
+        if os.path.isdir(r):
+            shutil.rmtree(r)
+        elif os.path.exists(r):
+            os.remove(r)
+    for n in os.listdir(nuevo):
+        os.replace(os.path.join(nuevo, n), os.path.join(data, n))
+
+
+def backup_restaurar(d):
+    sid = d["id"]
+    exigir_apagado(sid)
+    origen = ruta_backup(d)
+    meta = leer_json(origen + ".json", {"tipo": "mundo"})
+    os.makedirs(ruta(sid, "data"), exist_ok=True)
+    armado = ruta(sid, ".armado")
+    shutil.rmtree(armado, ignore_errors=True)
+    os.makedirs(armado)
+    try:
+        avance("Descomprimiendo")
+        r = correr(["tar", "-xzf", origen, "-C", armado], 3600)
+        if r.returncode != 0:
+            raise Falla("El backup está dañado; no cambié nada.")
+        if tiene_contenido(sid):
+            avance("Guardando cómo está ahora, por las dudas")
+            backup_crear({"id": sid, "tipo": meta["tipo"] if os.path.isdir(carpeta_mundo(sid)) else "completo",
+                          "nombre": "antes-de-restaurar"})
+        avance("Restaurando")
+        viejas = []
+        if meta["tipo"] == "completo":
+            viejas = [n for n in os.listdir(ruta(sid, "data")) if n not in FUERA_DEL_COMPLETO]
+        cambiar_por(sid, armado, viejas)
+        # Sin este archivo la imagen de Docker vuelve a comprobar e instalar Forge.
+        if meta["tipo"] == "completo" and os.path.exists(ruta(sid, "data", ".forge-manifest.json")):
+            os.remove(ruta(sid, "data", ".forge-manifest.json"))
+    finally:
+        shutil.rmtree(armado, ignore_errors=True)
+    return {"config": meta.get("config") if meta["tipo"] == "completo" else None}
+
+
+def mundo_importar(d):
+    sid = d["id"]
+    exigir_apagado(sid)
+    origen = archivo_subido(d)
+    armado = ruta(sid, ".armado")
+    shutil.rmtree(armado, ignore_errors=True)
+    os.makedirs(ruta(sid, "data"), exist_ok=True)
+    mundo = os.path.basename(carpeta_mundo(sid))
+    try:
+        with abrir_zip(origen) as z:
+            arch = entradas(z)
+            niveles = [n for n in arch if n.split("/")[-1] == "level.dat"]
+            if not niveles:
+                raise Falla("Ese .zip no tiene un mundo de Minecraft (falta level.dat).")
+            pre = min(niveles, key=lambda n: n.count("/"))[:-len("level.dat")]
+            avance("Acomodando el mundo")
+            for n, entrada in arch.items():
+                if n.startswith(pre) and n != pre + "session.lock":
+                    destino = os.path.join(armado, mundo, n[len(pre):])
+                    os.makedirs(os.path.dirname(destino), exist_ok=True)
+                    with z.open(entrada) as f, open(destino, "wb") as g:
+                        shutil.copyfileobj(f, g)
+        if os.path.isdir(carpeta_mundo(sid)):
+            avance("Guardando el mundo actual, por las dudas")
+            backup_crear({"id": sid, "tipo": "mundo", "nombre": "antes-de-cambiar-mundo"})
+        cambiar_por(sid, armado, [])
+        shutil.rmtree(os.path.dirname(origen), ignore_errors=True)
+    finally:
+        shutil.rmtree(armado, ignore_errors=True)
+    return True
+
+
+# ---------------------------------------------------------------- reinicios
+
+# La 26.1 juntó los datos de jugadores en players/ y movió las dimensiones; se contemplan las dos formas.
+DE_JUGADORES = ["playerdata", "stats", "advancements", "players/data", "players/stats", "players/advancements"]
+DIMENSIONES = {"nether": ["DIM-1", "dimensions/minecraft/the_nether"], "end": ["DIM1", "dimensions/minecraft/the_end"]}
+INSTALACION = re.compile(r"^(libraries|versions|\.fabric|\.(forge|fabric)-manifest\.json|\.install-.+|"
+                         r"(minecraft_server|fabric-server|forge-).*\.jar)$")
+CONFIG_PROPIA = {"Geyser-Fabric", "floodgate"}
+
+
+def borrar(r):
+    if os.path.isdir(r) and not os.path.islink(r):
+        shutil.rmtree(r)
+    elif os.path.lexists(r):
+        os.remove(r)
+
+
+def jugadores(d):
+    mundo = carpeta_mundo(d["id"])
+    nombres = {j["uuid"]: j["name"] for j in leer_json(ruta(d["id"], "data", "usercache.json"), [])}
+    vistos = {}
+    for c in ("playerdata", "players/data"):
+        carpeta = os.path.join(mundo, c)
+        for n in os.listdir(carpeta) if os.path.isdir(carpeta) else []:
+            if re.match(r"^[0-9a-f-]{36}\.dat$", n):
+                vistos[n[:36]] = int(os.path.getmtime(os.path.join(carpeta, n)) * 1000)
+    return sorted(({"id": u, "nombre": nombres.get(u, ""), "visto": t} for u, t in vistos.items()),
+                  key=lambda j: -j["visto"])
+
+
+def limpiar(d):
+    sid, que = d["id"], d["que"]
+    exigir_apagado(sid)
+    data, mundo = ruta(sid, "data"), carpeta_mundo(sid)
+    uno = d.get("jugador")
+    if uno and not re.match(r"^[0-9a-f-]{36}$", uno):
+        raise Falla("Ese jugador no es válido.")
+    if que in ("jugadores", "nether", "end") and not os.path.isdir(mundo):
+        raise Falla("Todavía no hay un mundo.")
+    completo = que in ("config", "todo")
+    if que != "instalacion" and (os.path.isdir(mundo) or (completo and tiene_contenido(sid))):
+        avance("Haciendo un backup antes de borrar")
+        backup_crear({"id": sid, "tipo": "completo" if completo else "mundo", "nombre": "antes-de-reiniciar"})
+    avance("Borrando")
+    if que == "jugadores":
+        for c in DE_JUGADORES:
+            carpeta = os.path.join(mundo, c)
+            for n in os.listdir(carpeta) if os.path.isdir(carpeta) else []:
+                if not uno or n.startswith(uno):
+                    borrar(os.path.join(carpeta, n))
+    elif que in DIMENSIONES:
+        for c in DIMENSIONES[que]:
+            borrar(os.path.join(mundo, c))
+    elif que == "mundo":
+        for n in os.listdir(mundo) if os.path.isdir(mundo) else []:
+            if n != "datapacks":
+                borrar(os.path.join(mundo, n))
+        if d.get("listas"):
+            for n in DEL_MUNDO:
+                borrar(os.path.join(data, n))
+        # Con la semilla vacía la imagen de Docker deja la anterior: hay que sacarla a mano.
+        propiedades = os.path.join(data, "server.properties")
+        if os.path.isfile(propiedades):
+            with open(propiedades, encoding="utf-8") as f:
+                texto = f.read()
+            escribir(propiedades, re.sub(r"^level-seed=.*$", "level-seed=", texto, flags=re.M))
+    elif que == "config":
+        carpeta = os.path.join(data, "config")
+        for n in os.listdir(carpeta) if os.path.isdir(carpeta) else []:
+            if n not in CONFIG_PROPIA:
+                borrar(os.path.join(carpeta, n))
+    elif que == "instalacion":
+        for n in os.listdir(data) if os.path.isdir(data) else []:
+            if INSTALACION.match(n):
+                borrar(os.path.join(data, n))
+    elif que == "todo":
+        if os.path.isfile(ruta(sid, "compose.json")):
+            compose(sid, "down", timeout=180)
+        borrar(ruta(sid))
+    else:
+        raise Falla("No sé qué borrar.")
+    return True
+
+
+# ---------------------------------------------------------------- subidas
+
+def subida_crear(d):
+    base = ruta(".subidas")
+    os.makedirs(base, exist_ok=True)
+    for n in os.listdir(base):
+        if time.time() - os.path.getmtime(os.path.join(base, n)) > 86400:
+            shutil.rmtree(os.path.join(base, n), ignore_errors=True)
+    os.makedirs(ruta(".subidas", nombre_simple(d["subida"])), exist_ok=True)
+    return True
+
+
+def subida_borrar(d):
+    shutil.rmtree(ruta(".subidas", nombre_simple(d["subida"])), ignore_errors=True)
+    return True
+
+
+ACCIONES = {f.__name__: f for f in (
+    estado, guardar_config, prender, apagar, comando, mods, mods_activar, mods_borrar, mods_agregar, mods_bajar, mods_empaquetar, jugadores, limpiar,
+    pack_analizar, pack_aplicar, backups, backup_crear, backup_ruta, backup_borrar, backup_restaurar,
+    mundo_importar, subida_crear, subida_borrar)}
+
+
+def principal(argv):
+    global RAIZ
+    RAIZ = argv[1]
+    try:
+        emitir("R", ACCIONES[argv[2]](json.loads(base64.b64decode(argv[3]))))
+    except Falla as e:
+        emitir("E", str(e))
+    except subprocess.TimeoutExpired:
+        emitir("E", "La VM tardó demasiado en terminar.")
+    except (OSError, urllib.error.URLError) as e:
+        emitir("E", "Error en la VM: %s" % e)
+
+
+if __name__ == "__main__":
+    principal(sys.argv)
