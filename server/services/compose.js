@@ -1,0 +1,96 @@
+import { PUERTOS } from '../config.js';
+import { AppError } from '../errores.js';
+
+const DIFICULTADES = ['peaceful', 'easy', 'normal', 'hard'];
+const MODOS = ['survival', 'creative', 'adventure'];
+
+export const OPCIONES_INICIALES = {
+  motd: 'Servidor de Minecraft',
+  dificultad: 'normal',
+  modo: 'survival',
+  vision: 10,
+  semilla: '',
+  pvp: true,
+  soloLista: false,
+  cuentasOriginales: true,
+};
+
+function entero(valor, min, max, nombre) {
+  const n = Number(valor);
+  if (!Number.isInteger(n) || n < min || n > max) throw new AppError(`${nombre} tiene que estar entre ${min} y ${max}.`);
+  return n;
+}
+
+function uno(valor, lista, nombre) {
+  if (!lista.includes(valor)) throw new AppError(`${nombre} no es válido.`);
+  return valor;
+}
+
+const texto = (valor, max) => String(valor ?? '').replace(/[\r\n\0]/g, ' ').trim().slice(0, max);
+
+export function validarOpciones(o) {
+  return {
+    motd: texto(o.motd, 120),
+    dificultad: uno(o.dificultad, DIFICULTADES, 'La dificultad'),
+    modo: uno(o.modo, MODOS, 'El modo de juego'),
+    vision: entero(o.vision, 3, 32, 'La distancia de visión'),
+    semilla: texto(o.semilla, 60),
+    pvp: Boolean(o.pvp),
+    soloLista: Boolean(o.soloLista),
+    cuentasOriginales: Boolean(o.cuentasOriginales),
+  };
+}
+
+export const validarMemoria = (valor) => entero(valor, 1, 10, 'La memoria');
+
+/** Arma el compose de un servidor. Docker Compose acepta JSON, así no hay que escapar YAML. */
+export function armarCompose(servidor, config, eula) {
+  if (!eula) throw new AppError('Falta aceptar el EULA de Minecraft: poné EULA_ACEPTADO=true en el .env.');
+  const o = config.opciones;
+  const { java, bedrock } = PUERTOS;
+  const env = {
+    EULA: 'TRUE',
+    TYPE: config.crossplay ? 'FABRIC' : servidor.tipo.toUpperCase(),
+    VERSION: config.minecraft,
+    ...(servidor.tipo === 'forge' && { FORGE_VERSION: config.forge, ALLOW_FLIGHT: 'true' }),
+    // Al prender se bajan solos los más nuevos, porque Bedrock se actualiza en cada dispositivo sin preguntar.
+    ...(config.crossplay && {
+      MODRINTH_PROJECTS: 'fabric-api,geyser,floodgate',
+      MODRINTH_PROJECTS_DEFAULT_VERSION_TYPE: 'beta',
+      ENFORCE_SECURE_PROFILE: 'false',
+    }),
+    MEMORY: `${config.memoria}G`,
+    USE_AIKAR_FLAGS: 'true',
+    TZ: 'America/Argentina/Buenos_Aires',
+    MOTD: o.motd,
+    DIFFICULTY: o.dificultad,
+    MODE: o.modo,
+    MAX_PLAYERS: '1000',
+    VIEW_DISTANCE: String(o.vision),
+    SEED: o.semilla,
+    PVP: String(o.pvp),
+    ONLINE_MODE: String(o.cuentasOriginales),
+    ENABLE_WHITELIST: String(o.soloLista),
+    ENFORCE_WHITELIST: String(o.soloLista),
+  };
+  // Compose interpreta "$": duplicado queda literal.
+  for (const clave of Object.keys(env)) env[clave] = env[clave].replaceAll('$', '$$$$');
+  return {
+    services: {
+      mc: {
+        image: `itzg/minecraft-server:java${config.java}`,
+        container_name: `mc-${servidor.id}`,
+        restart: 'unless-stopped',
+        stop_grace_period: '120s',
+        tty: true,
+        stdin_open: true,
+        // RCON queda sin publicar: se usa solo desde adentro del contenedor.
+        ports: [`${java}:25565`, ...(config.crossplay ? [`${bedrock}:19132/udp`, `${bedrock}:19132/tcp`] : [])],
+        environment: { ...env, UID: '${UID_VM}', GID: '${GID_VM}' },
+        // La cuenta para consolas queda aparte: la comparten los dos servidores y no entra en los backups.
+        volumes: ['./data:/data', ...(config.consolas ? ['../consolas:/data/config/Geyser-Fabric/extensions'] : [])],
+        logging: { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } },
+      },
+    },
+  };
+}

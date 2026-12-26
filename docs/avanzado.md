@@ -1,0 +1,17 @@
+# Opciones avanzadas
+
+Están en la pestaña **Avanzado** de cada servidor y se usan con el servidor apagado. Antes de borrar datos se
+guarda un backup llamado `antes-de-reiniciar`; para deshacer, se restaura desde **Mundo y backups**.
+
+| Opción | Borra | Queda |
+|---|---|---|
+| Mundo nuevo | El mundo y lo que tenía cada jugador | Mods, ajustes, paquetes de datos y, salvo que se pida, las listas de operadores y permitidos |
+| Regenerar Nether o End | Esa dimensión | El resto del mundo y los inventarios |
+| Reiniciar jugadores (todos o uno) | Inventario, cofre de Ender, experiencia, logros y estadísticas | El mundo y los cofres comunes |
+| Configuración de los mods | La carpeta `config` | Los mods y la conexión con Bedrock |
+| Reinstalar | Los archivos de Minecraft, Forge o Fabric | Todo lo demás |
+| Borrar todo | El servidor completo | Los backups |
+
+- Minecraft guarda los inventarios adentro del mundo: por eso un mundo nuevo también reinicia a los jugadores.
+- Al regenerar el End antes de la versión 26.1, el dragón ya derrotado no vuelve solo.
+- Los backups no se borran solos. Después de varios reinicios conviene eliminar los que sobren.
