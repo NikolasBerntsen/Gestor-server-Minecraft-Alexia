@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 RAIZ = ""
 
@@ -88,7 +89,7 @@ def corriendo(sid):
     r = correr(["docker", "inspect", "-f", "{{.State.Running}}", contenedor(sid)])
     if r.returncode == 0 and r.stdout.strip() in ("true", "false"):
         return r.stdout.strip() == "true"
-    if "No such object" in r.stderr or "No such container" in r.stderr:
+    if re.search("no such (object|container)", r.stderr, re.I):
         return False
     raise Falla("No pude comprobar si el servidor está apagado. Revisá Docker.")
 
@@ -424,6 +425,7 @@ def mods_agregar(d):
                 reemplazados.append(viejo["archivo"])
         actuales = [m for m in actuales if m["archivo"] != n and m["id"] != nuevo["id"]]
         shutil.move(os.path.join(origen, n), os.path.join(destino, n))
+        borrar(os.path.join(destino, n + ".disabled"))
         if nuevo["id"]:
             actuales.append(dict(nuevo, archivo=n))
         agregados.append(n)
@@ -638,6 +640,8 @@ def pack_aplicar(d):
             os.makedirs(destino, exist_ok=True)
             for a in archivos:
                 os.replace(os.path.join(carpeta, a), os.path.join(destino, a))
+                if rel == "mods":
+                    borrar(os.path.join(destino, a + ".disabled"))
         shutil.rmtree(os.path.dirname(origen), ignore_errors=True)
         return {"minecraft": p["minecraft"], "forge": p["forge"], "mods": len(mods(d))}
     finally:
@@ -698,6 +702,7 @@ def backup_crear(d):
         archivo = "%s-%d.tar.gz" % (base, i)
     final = os.path.join(carpeta, archivo)
     prendido = corriendo(sid)
+    listo = False
     try:
         if prendido:
             avance("Pausando el guardado del mundo")
@@ -705,14 +710,16 @@ def backup_crear(d):
                 raise Falla("No pude guardar el mundo. Esperá a que termine de arrancar y probá de nuevo.")
         avance("Comprimiendo")
         r = correr(["tar", "--hard-dereference", "-I", "gzip -1", "-cf", final + ".parcial", "-C", data, "--"] + partes, 3600)
-        if r.returncode != 0:
+        # Con el servidor prendido, 1 es que algún archivo cambió mientras se leía: el mundo está pausado y el backup sirve.
+        if r.returncode not in ((0, 1) if prendido else (0,)):
             raise Falla("No se pudo comprimir: " + (r.stderr.strip().splitlines() or ["error desconocido"])[-1])
         escribir(final + ".json", json.dumps({"tipo": tipo, "partes": partes, "nombre": d.get("nombre") or "",
                                               "config": leer_json(ruta(sid, "gestor.json"))}, ensure_ascii=False))
         os.replace(final + ".parcial", final)
+        listo = True
     finally:
         try:
-            if prendido and rcon(sid, "save-on").returncode != 0:
+            if prendido and rcon(sid, "save-on").returncode != 0 and listo:
                 raise Falla("No pude reactivar el guardado. Mandá save-on desde la consola.")
         finally:
             if os.path.exists(final + ".parcial"):
@@ -797,7 +804,7 @@ def backup_restaurar(d):
                 # Verifica el final del gzip aunque tar haya terminado antes.
                 while gz.read(1 << 20):
                     pass
-        except (tarfile.TarError, gzip.BadGzipFile, EOFError):
+        except (tarfile.TarError, gzip.BadGzipFile, zlib.error, EOFError):
             raise Falla("El backup está dañado; no cambié nada.")
         partes = set(os.listdir(armado))
         if meta.get("tipo") not in ("mundo", "completo") or not partes or partes != set(meta.get("partes", partes)):

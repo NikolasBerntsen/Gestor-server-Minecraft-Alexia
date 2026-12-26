@@ -2,6 +2,9 @@
 import hashlib
 import io
 import json
+import gzip
+import shutil
+import subprocess
 import os
 import sys
 import tarfile
@@ -29,6 +32,7 @@ class Prueba(unittest.TestCase):
         a.RAIZ = self.tmp.name
         self.addCleanup(setattr, a, "backup_crear", a.backup_crear)
         self.addCleanup(setattr, a, "corriendo", a.corriendo)
+        self.addCleanup(setattr, a, "correr", a.correr)
         self.corriendo = a.corriendo
         a.corriendo = lambda sid: False
         a.emitir = lambda *_: None
@@ -137,6 +141,58 @@ class Prueba(unittest.TestCase):
         r = a.mods_empaquetar({"id": "m", "subida": "s", "leeme": "hola", "sin": ["geyser-fabric"]})
         with zipfile.ZipFile(r["ruta"]) as z:
             self.assertEqual(z.namelist(), ["mods/uno.jar", "LEEME.txt"])
+
+    def simular_backup(self, codigos, prendido=True):
+        os.makedirs(a.ruta("m", "data", "world"))
+        self.pedidos = []
+
+        def correr(args, timeout=60, **kw):
+            pedido = " ".join(args)
+            self.pedidos.append(pedido)
+            if args[0] == "tar":
+                open(args[args.index("-cf") + 1], "w").close()
+            codigo = next((c for clave, c in codigos.items() if clave in pedido), 0)
+            return subprocess.CompletedProcess(args, codigo, "", "")
+        a.correr, a.corriendo = correr, lambda sid: prendido
+        return a.backup_crear({"id": "m", "tipo": "mundo"})
+
+    def test_backup_prendido_tolera_un_archivo_que_cambia(self):
+        self.assertTrue(self.simular_backup({"tar": 1})["archivo"])
+
+    def test_backup_falla_si_se_corta_o_si_cambia_apagado(self):
+        with self.assertRaises(a.Falla):
+            self.simular_backup({"tar": -9})
+        shutil.rmtree(a.ruta("m"))
+        with self.assertRaises(a.Falla):
+            self.simular_backup({"tar": 1}, prendido=False)
+
+    def test_backup_mientras_arranca_dice_que_hay_que_esperar(self):
+        with self.assertRaisesRegex(a.Falla, "arrancar"):
+            self.simular_backup({"rcon-cli": 1})
+
+    def test_apagado_se_reconoce_en_cualquier_docker(self):
+        for texto in ("Error: No such object: mc-m", "error: no such object: mc-m"):
+            a.correr = lambda args, texto=texto: subprocess.CompletedProcess(args, 1, "", texto)
+            self.assertFalse(a.corriendo("m"))
+
+    def test_volver_a_agregar_un_mod_desactivado(self):
+        for _ in range(2):
+            os.makedirs(a.ruta(".subidas", "s"))
+            with open(a.ruta(".subidas", "s", "uno.jar"), "wb") as f:
+                f.write(jar("uno"))
+            a.mods_agregar({"id": "m", "subida": "s"})
+            a.mods_activar({"id": "m", "archivos": ["uno.jar"], "activo": False})
+        self.assertEqual(os.listdir(a.ruta("m", "data", "mods")), ["uno.jar.disabled"])
+
+    def test_restaurar_un_backup_danado_en_el_medio(self):
+        os.makedirs(a.ruta("backups", "m"))
+        datos = bytearray(gzip.compress(os.urandom(5000) + bytes(50000)))
+        datos[12] = 0xFF
+        with open(a.ruta("backups", "m", "x.tar.gz"), "wb") as f:
+            f.write(datos)
+        a.corriendo = lambda sid: False
+        with self.assertRaisesRegex(a.Falla, "dañado"):
+            a.backup_restaurar({"id": "m", "archivo": "x.tar.gz"})
 
     def test_codigo_y_cuenta_para_consolas(self):
         pide = "To sign in, use a web browser to open the page https://www.microsoft.com/link and enter the code ABCD1234 to authenticate."
