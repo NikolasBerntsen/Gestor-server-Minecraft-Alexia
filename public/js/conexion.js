@@ -1,5 +1,38 @@
 import { avisar, boton, h, preguntar } from './dom.js';
 
+export async function copiar(texto, aviso) {
+  try {
+    await navigator.clipboard.writeText(texto);
+    avisar(aviso);
+  } catch {
+    avisar('El navegador no dejó copiar. Seleccioná el texto y copialo a mano.', true);
+  }
+}
+
+/** Un dato que se copia al tocarlo. */
+export const copiable = (texto, aviso) =>
+  h('button', { type: 'button', className: 'copiable', title: 'Copiar', 'aria-label': `Copiar ${texto}`, onclick: () => copiar(texto, aviso) }, texto);
+
+// Discord interpreta estos signos como formato.
+const literal = (texto) => texto.replace(/§./g, '').replace(/[\\*_~`|>#[\]]/g, '\\$&');
+
+/** Mensaje con el formato de Discord para invitar al servidor. */
+export function mensajeDiscord(s) {
+  const version = s.config?.minecraft;
+  return [
+    `# ${literal(s.opciones.motd) || 'Servidor de Minecraft'}`,
+    ...(s.opciones.descripcion ? [`*${literal(s.opciones.descripcion)}*`] : []),
+    '',
+    '**Java** (PC)',
+    `> IP: \`${s.direccion}\``,
+    version && `> Versión: \`${version}\``,
+    s.tipo === 'forge' && `> Con mods: Forge \`${s.config?.forge ?? ''}\` y los mismos mods del servidor`,
+    ...(s.crossplay ? ['', '**Bedrock** (celular, tablet, Windows y consolas)',
+      `> IP: \`${s.direccion}\``, `> Puerto: \`${s.puertos.bedrock}\``,
+      '> En consola se entra con una app de LAN en el celular, como BedrockTogether'] : []),
+  ].filter((l) => l === '' || l).join('\n');
+}
+
 const pasos = (titulo, lista) => [h('h3', {}, titulo), h('ol', {}, lista.map((p) => h('li', {}, p)))];
 
 function guia(s) {
@@ -36,15 +69,14 @@ function guia(s) {
 
 export async function mostrarConexion(s) {
   const cuerpo = guia(s);
-  const copiar = await preguntar({
+  const quiere = await preguntar({
     titulo: `Cómo entrar a ${s.nombre}`, cuerpo,
     botones: [{ texto: 'Copiar instrucciones', valor: true }], cancelar: 'Cerrar',
   });
-  if (!copiar) return;
+  if (!quiere) return;
   const texto = cuerpo.filter((e) => e.tagName !== 'P')
     .map((e) => (e.tagName === 'OL' ? [...e.children].map((li, i) => `${i + 1}. ${li.textContent}`).join('\n') : e.textContent)).join('\n');
-  await navigator.clipboard.writeText(texto);
-  avisar('Instrucciones copiadas.');
+  await copiar(texto, 'Instrucciones copiadas.');
 }
 
 /** Dos botones para elegir quiénes pueden entrar. */

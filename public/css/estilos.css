@@ -59,6 +59,8 @@ main { max-width: 1160px; margin: 0 auto; padding: 24px; }
 .datos { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0; font-size: 14px; }
 .datos dt { color: var(--suave); }
 .datos dd { margin: 0; overflow-wrap: anywhere; }
+.copiable { position: relative; z-index: 1; font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px dashed var(--suave); padding: 0; cursor: copy; }
+.copiable:hover { color: var(--pasto); border-color: currentColor; }
 
 .tarea { display: grid; gap: 6px; font-size: 13px; color: var(--oro); }
 .avance { height: 6px; background: var(--fondo); overflow: hidden; }

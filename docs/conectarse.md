@@ -4,7 +4,8 @@ Hay un solo servidor prendido a la vez y todos comparten la dirección: la IP de
 siempre en el que esté prendido. Al prender uno, el gestor apaga el otro y guarda su mundo.
 
 El botón **Cómo conectarse** de cada tarjeta muestra estos pasos con la IP y la versión del momento, y los
-copia para mandarlos.
+copia para mandarlos. **Copiar para Discord** arma un mensaje con la IP de Java y la de Bedrock ya con formato, y
+**Copiar IP** copia solo la dirección. También se copia tocando la IP o el puerto en la tarjeta.
 
 ## Qué necesita cada jugador
 
