@@ -40,13 +40,14 @@ export async function versionesCrossplay() {
   return lista[0].game_versions;
 }
 
-/** Versión de SkinRestorer para el servidor crossplay, o null si todavía no salió. */
-export async function versionSkins(minecraft) {
-  const lista = (await pedir('/project/skinrestorer/version?loaders=%5B%22fabric%22%5D&include_changelog=false')) ?? [];
+/** SkinRestorer para esa versión: { skinsMod, skinsArchivo }, en null si no existe. */
+export async function versionSkins(minecraft, cargador) {
+  const lista = (await pedir(`/project/skinrestorer/version?loaders=%5B%22${cargador}%22%5D&include_changelog=false`)) ?? [];
   // Desde la 26, el tercer número son solo arreglos: la de la 26.4 anda en la 26.4.1.
   const base = /^\d{2}\.\d+\.\d+$/.test(minecraft) ? minecraft.replace(/\.\d+$/, '') : minecraft;
   const de = (v) => lista.find((x) => x.game_versions.includes(v) && x.version_type === 'release');
-  return (de(minecraft) ?? de(base))?.id ?? null;
+  const v = de(minecraft) ?? de(base);
+  return { skinsMod: v?.id ?? null, skinsArchivo: v ? archivoDe(v).destino : null };
 }
 
 /** Busca los archivos por su huella: { sha1: { proyecto, bedrock } }. */

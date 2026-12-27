@@ -60,25 +60,45 @@ export function leerDeNuevo() {
 const esCrossplay = (servidor, config) =>
   servidor.tipo === 'fabric' || (servidor.tipo === 'vanilla' && Boolean(config?.crossplay));
 
+/** Todos los servidores llevan el mod de skins, salvo que ya haya uno puesto a mano: dos no pueden convivir. */
+async function buscarSkins(id, minecraft, actual) {
+  const { tipo } = buscar(id);
+  if (tipo !== 'vanilla') {
+    const puestos = await vm('mods', { id });
+    if (puestos.some((m) => m.activo && ['skinrestorer', 'skinsrestorer'].includes(m.id) && m.archivo !== actual?.skinsArchivo)) {
+      return { skinsMod: null, skinsArchivo: null, skinsPropio: true };
+    }
+  }
+  // Sin respuesta de Modrinth el servidor funciona igual, y se vuelve a buscar al prenderlo.
+  return versionSkins(minecraft, tipo === 'forge' ? 'forge' : 'fabric').catch(() => ({ skinsMod: null, skinsArchivo: null }));
+}
+
+/** Antes de prender, suma el mod de skins a los servidores que todavía no lo tienen. */
+async function asegurarSkins(id) {
+  const { config } = (await leerDeNuevo()).servidores.find((s) => s.id === id);
+  const { tipo } = buscar(id);
+  if (!config || (config.skinsMod && tipo === 'vanilla')) return;
+  const encontrado = await buscarSkins(id, config.minecraft, config);
+  if (config.skinsMod && !encontrado.skinsPropio) return;
+  if ((config.skinsMod ?? null) === encontrado.skinsMod) return;
+  await escribirConfig(id, { ...config, ...encontrado, opciones: { ...OPCIONES_INICIALES, ...config.opciones } });
+}
+
 export async function armarConfig(id, pedido, actual) {
   const servidor = buscar(id);
   const minecraft = String(pedido.minecraft || '');
   const forge = servidor.tipo === 'forge' ? String(pedido.forge || '') : null;
   const crossplay = esCrossplay(servidor, pedido);
   const { java } = await resolver(crossplay ? 'fabric' : servidor.tipo, minecraft, forge, actual?.crossplay && actual.minecraft);
-  const opciones = validarOpciones({ ...OPCIONES_INICIALES, ...pedido.opciones });
-  // Con cuentas originales las skins ya vienen de Mojang y el mod no hace falta.
-  const skins = crossplay && Boolean(pedido.skins) && !opciones.cuentasOriginales;
   return {
     minecraft,
     forge,
     java,
     crossplay,
     consolas: crossplay && Boolean(pedido.consolas),
-    skins,
-    skinsMod: skins ? await versionSkins(minecraft) : null,
+    ...await buscarSkins(id, minecraft, actual),
     memoria: validarMemoria(pedido.memoria ?? servidor.memoria),
-    opciones,
+    opciones: validarOpciones({ ...OPCIONES_INICIALES, ...pedido.opciones }),
   };
 }
 
@@ -111,7 +131,7 @@ export async function configurar(id, pedido) {
       await vm('backup_crear', { id, tipo: 'completo', nombre: `antes-de-${config.minecraft}` }, { timeout: 60 * MINUTOS, avisar });
     }
     await escribirConfig(id, config);
-    return { reiniciar: ['prendido', 'arrancando'].includes(actual.estado), faltaSkins: config.skins && !config.skinsMod };
+    return { reiniciar: ['prendido', 'arrancando'].includes(actual.estado), faltaSkins: !config.skinsMod && !config.skinsPropio };
   });
 }
 
@@ -127,7 +147,10 @@ export async function prender(id, { apagarOtros = false } = {}) {
   const apagar = otros.map((s) => s.id);
   const ocupado = Object.keys(SERVIDORES).find((o) => o !== id && tareaDe(o));
   if (ocupado) throw new AppError(`Esperá: ${buscar(ocupado).nombre} está ocupado con otra tarea.`, 409);
-  return conEstado(id, 'Prendiendo', (avisar) => vm('prender', { id, apagar }, { timeout: 20 * MINUTOS, avisar }), apagar);
+  return conEstado(id, 'Prendiendo', async (avisar) => {
+    await asegurarSkins(id);
+    return vm('prender', { id, apagar }, { timeout: 20 * MINUTOS, avisar });
+  }, apagar);
 }
 
 export const apagar = (id) =>
@@ -136,6 +159,7 @@ export const apagar = (id) =>
 export const reiniciar = (id) =>
   conEstado(id, 'Reiniciando', async (avisar) => {
     await vm('apagar', { id }, { timeout: 4 * MINUTOS, avisar });
+    await asegurarSkins(id);
     await vm('prender', { id }, { timeout: 20 * MINUTOS, avisar });
   });
 

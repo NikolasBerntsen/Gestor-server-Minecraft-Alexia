@@ -10,12 +10,14 @@ function servicios() {
   const contexto = vm.createContext({
     ...tareas, AppError, comparar, CONFIG: { ssh: {} }, PUERTOS: {}, OPCIONES_INICIALES: {},
     SERVIDORES: { modeado: { tipo: 'forge' }, vanilla: { tipo: 'vanilla' } },
+    versionSkins: async () => ({ skinsMod: null, skinsArchivo: null }),
     resolver: async () => ({ java: 17 }), validarMemoria: Number, validarOpciones: (o) => o,
     vm: async (accion) => {
       if (accion === 'estado') return { servidores: [
         { id: 'modeado', config: { minecraft: '1.20.1' }, hay_mundo: true, estado: 'apagado' },
         { id: 'vanilla', config: {}, estado: 'prendido' },
       ] };
+      if (accion === 'mods') return [];
       throw new Error('No se esperaba ejecutar ' + accion);
     },
   });
@@ -78,10 +80,35 @@ test('al cambiar de servidor también se reserva el que se está apagando', asyn
   const simular = api.vm;
   api.vm = (accion) => accion === 'prender' ? new Promise((resolve) => { terminar = resolve; }) : simular(accion);
   await api.prender('modeado', { apagarOtros: true });
+  await new Promise(setImmediate);
   try {
     await assert.rejects(async () => vm.runInContext("reiniciar('vanilla')", api), { status: 409 });
   } finally {
     terminar();
     await new Promise(setImmediate);
   }
+});
+
+test('al prender se suma el mod de skins, salvo que ya haya otro', async () => {
+  const probar = async (config, mods) => {
+    const api = servicios();
+    const guardadas = [];
+    api.vm = async (accion, datos) => {
+      if (accion === 'estado') return { servidores: [{ id: 'modeado', config: { minecraft: '1.20.1', ...config }, estado: 'apagado' }, { id: 'vanilla', estado: 'apagado' }] };
+      if (accion === 'mods') return mods;
+      if (accion === 'guardar_config') guardadas.push(datos.config.skinsMod);
+      return true;
+    };
+    api.versionSkins = async () => ({ skinsMod: 'a', skinsArchivo: 'a.jar' });
+    api.armarCompose = () => ({});
+    await api.prender('modeado');
+    await new Promise(setImmediate);
+    return guardadas;
+  };
+  const jar = (archivo) => ({ id: 'skinrestorer', archivo, activo: true });
+  const puesto = { skinsMod: 'a', skinsArchivo: 'a.jar' };
+  assert.deepEqual(await probar({}, []), ['a']);
+  assert.deepEqual(await probar({}, [jar('mio.jar')]), []);
+  assert.deepEqual(await probar(puesto, [jar('a.jar')]), []);
+  assert.deepEqual(await probar(puesto, [jar('a.jar'), jar('mio.jar')]), [null]);
 });

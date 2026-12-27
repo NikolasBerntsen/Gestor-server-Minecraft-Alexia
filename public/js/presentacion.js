@@ -34,25 +34,42 @@ export function editorPresentacion(s) {
   let foto = null;
   let cambio = false;
 
-  const marco = h('div', {});
+  const marco = h('button', {
+    type: 'button', className: 'marco', title: 'Elegí o soltá una imagen', 'aria-label': 'Elegir foto del servidor',
+    onclick: () => entrada.click(),
+    ondragover: (e) => {
+      e.preventDefault();
+      marco.classList.add('encima');
+    },
+    ondragleave: () => marco.classList.remove('encima'),
+    ondrop: (e) => {
+      e.preventDefault();
+      marco.classList.remove('encima');
+      cargar(e.dataTransfer.files[0]);
+    },
+  });
   const linea1 = h('p', {});
   const linea2 = h('p', {});
   const quitar = boton('Quitar foto', () => poner(null), 'menor');
   const entrada = h('input', {
     type: 'file', accept: 'image/*', hidden: true,
-    onchange: async () => {
+    onchange: () => {
       const [archivo] = entrada.files;
       entrada.value = '';
-      try {
-        if (archivo) poner(await achicar(archivo));
-      } catch (err) {
-        avisar(err.message, true);
-      }
+      cargar(archivo);
     },
   });
 
+  async function cargar(archivo) {
+    try {
+      if (archivo) poner(await achicar(archivo));
+    } catch (err) {
+      avisar(err.message, true);
+    }
+  }
+
   function dibujar() {
-    marco.replaceChildren(foto ? h('img', { src: `data:image/png;base64,${foto}`, alt: 'Foto del servidor' }) : h('div', { className: 'sinfoto' }, 'Sin foto'));
+    marco.replaceChildren(foto ? h('img', { src: `data:image/png;base64,${foto}`, alt: 'Foto del servidor' }) : h('span', { className: 'sinfoto' }, 'Soltá una foto'));
     quitar.hidden = !foto;
     linea1.textContent = motd.value;
     linea1.style.color = COLORES.find(([v]) => v === color.value)[2];
@@ -77,7 +94,7 @@ export function editorPresentacion(s) {
     el: h('fieldset', {}, h('legend', {}, 'Cómo se ve en la lista de servidores'),
       h('div', { className: 'muestra' }, marco, h('div', {}, linea1, linea2)),
       h('div', { className: 'cabecera' }, boton('Elegir foto', () => entrada.click(), 'menor'), quitar, entrada,
-        h('span', { className: 'suave chico' }, `Se recorta en cuadrado. ${s.crossplay ? 'La foto la ven los de Java: Bedrock no muestra ninguna.' : ''}`)),
+        h('span', { className: 'suave chico' }, `También podés soltarla sobre el recuadro. Se recorta en cuadrado. ${s.crossplay ? 'La foto la ven los de Java: Bedrock no muestra ninguna.' : ''}`)),
       h('div', { className: 'campos' }, campo('Nombre', motd), campo('Segunda línea', descripcion), campo('Color del nombre', color)),
       h('label', { className: 'tilde' }, negrita, h('span', {}, 'Nombre en negrita')),
       h('label', { className: 'tilde' }, ocultarNombres, h('span', {}, 'No mostrar quiénes están jugando.',

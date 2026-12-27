@@ -46,7 +46,10 @@ export const descartar = (subida) => vm('subida_borrar', { subida: validarSubida
 export async function verMods(id) {
   const tipo = conMods(id);
   const mods = await vm('mods', { id, huellas: tipo === 'fabric' });
-  if (tipo !== 'fabric') return mods;
+  if (tipo !== 'fabric') {
+    const { config } = (await verEstado()).servidores.find((s) => s.id === id);
+    return mods.map((m) => ({ ...m, propio: m.archivo === config?.skinsArchivo }));
+  }
   const conocidos = await identificar(mods.map((m) => m.sha1)).catch(() => ({}));
   return mods.map((m) => ({
     ...m,
@@ -104,7 +107,7 @@ export async function descargarMods(id, res) {
     : `Mods del servidor crossplay (${version}).\n\nLos jugadores no necesitan instalarlos: van solo en el servidor.\n`;
   const subida = crypto.randomUUID();
   try {
-    const { ruta, tamano } = await vm('mods_empaquetar', { id, subida, leeme, sin: ['fabric-api', 'geyser-fabric', 'floodgate'] }, { timeout: 180000 });
+    const { ruta, tamano } = await vm('mods_empaquetar', { id, subida, leeme, sin: ['fabric-api', 'geyser-fabric', 'floodgate', 'skinrestorer'] }, { timeout: 180000 });
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Length', tamano);
     res.setHeader('Content-Disposition', `attachment; filename="mods-${id}${config ? `-${config.minecraft}` : ''}.zip"`);
@@ -141,7 +144,8 @@ export async function aplicarPack(id, { subida, reemplazar, version }) {
   const tipo = conMods(id);
   validarSubida(subida);
   // La versión se valida antes de tocar nada.
-  const config = version ? await armarConfig(id, version) : null;
+  const inicial = version && (await verEstado()).servidores.find((s) => s.id === id);
+  const config = version ? await armarConfig(id, version, inicial.config) : null;
   if (config) {
     const actual = (await leerDeNuevo()).servidores.find((s) => s.id === id);
     validarCambio(actual, config, version);

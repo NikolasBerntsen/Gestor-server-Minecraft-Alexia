@@ -53,7 +53,7 @@ export function vistaMods(s, { correr, prendido, actual }) {
           h('div', { className: 'nombre' }, m.titulo || m.archivo.replace(/\.jar(\.disabled)?$/, '')),
           h('div', { className: 'suave chico' }, m.archivo),
           !['desconocido', propio].includes(m.cargador) && h('span', { className: 'marca' }, `No es de ${NOMBRES[propio]}: ${NOMBRES[m.cargador]}`),
-          m.propio && h('span', { className: 'suave chico' }, 'Lo pone el gestor para que entre Bedrock'),
+          m.propio && h('span', { className: 'suave chico' }, m.id === 'skinrestorer' ? 'Lo pone el gestor para las skins' : 'Lo pone el gestor para que entre Bedrock'),
           crossplay && !m.propio && m.bedrock === 'no' && h('span', { className: 'marca' }, 'Con este mod no entra Bedrock'),
           crossplay && !m.propio && m.bedrock === 'duda' && h('span', { className: 'marca' }, 'Sin datos: probalo con el jugador de Bedrock'),
           !crossplay && m.solo_cliente && h('span', { className: 'marca' }, 'Solo para el jugador, puede trabar el servidor')),
