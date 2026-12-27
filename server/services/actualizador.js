@@ -13,7 +13,7 @@ const RAMA = 'main';
 const NOMBRE = 'gestor-minecraft';
 const VERSION = /^\d+\.\d+\.\d+$/;
 // Lo propio de cada PC: una actualización nunca lo toca.
-const INTOCABLES = /^(\.env|known_host\.json|node_modules|\.git|\.actualizacion|\.anterior|\.instalar|.*\.(key|pem))$/i;
+const INTOCABLES = /^(\.env|known_host\.json|node_modules|node|\.git|\.actualizacion|\.anterior|\.instalar|.*\.(key|pem))$/i;
 
 const leerPaquete = (carpeta) => JSON.parse(fs.readFileSync(path.join(carpeta, 'package.json'), 'utf8'));
 

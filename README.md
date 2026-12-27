@@ -14,7 +14,7 @@ Avisa cuando hay una versión nueva en GitHub y se actualiza solo desde **Config
 ## Cómo se usa
 
 Doble clic en `start.bat` o en el acceso directo del Escritorio, que se crea con
-`crear-acceso-directo.ps1`. El panel abre en http://localhost:4488. Para cerrarlo está el botón
+`crear-acceso-directo.bat`. El panel abre en http://localhost:4488. Para cerrarlo está el botón
 **Cerrar gestor**; los servidores siguen como estaban.
 
 La primera vez hay que copiar `.env.example` como `.env` y completar los datos de la VM. Hace falta

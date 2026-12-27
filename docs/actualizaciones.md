@@ -7,7 +7,7 @@
    con acceso; si es público, alcanza con **Code → Download ZIP**.
 3. Copiar `.env.example` como `.env` y completar la IP de la VM y la ruta de la clave SSH. Si la clave está
    en la misma carpeta, alcanza con su nombre; los archivos `.key` no se suben a Git.
-4. Doble clic en `start.bat`. Para el acceso directo del Escritorio, correr `crear-acceso-directo.ps1`.
+4. Doble clic en `start.bat`. Para el acceso directo del Escritorio, doble clic en `crear-acceso-directo.bat`.
 
 La clave SSH da control total de la VM: conviene que cada persona tenga la suya, así se puede quitar una
 sin cambiar las demás.
