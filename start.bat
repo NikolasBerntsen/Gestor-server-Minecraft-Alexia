@@ -34,14 +34,15 @@ if errorlevel 1 (
 :arrancar
 if exist ".instalar" del ".instalar"
 rem Va todo en un solo bloque: una actualización reemplaza este archivo mientras corre y cmd
-rem sigue leyendo por posición. El 75 es la salida del gestor cuando pide reabrirse.
+rem sigue leyendo por posición. El 75 es la salida del gestor cuando pide reabrirse. Adentro no va
+rem %~f0: si la carpeta tiene paréntesis en el nombre, corta el bloque.
 (
     node "server\index.js"
     if errorlevel 76 (
         pause
     ) else if errorlevel 75 (
         set "SIN_NAVEGADOR=1"
-        start "" /min cmd /c ""%~f0""
+        start "" /min cmd /c .\start.bat
     ) else if errorlevel 1 (
         pause
     )

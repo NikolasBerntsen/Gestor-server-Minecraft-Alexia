@@ -2,7 +2,7 @@ import { AppError } from '../errores.js';
 
 const API = 'https://api.modrinth.com/v2';
 // Los pone el servidor crossplay por su cuenta: no se instalan ni se tocan a mano.
-export const DEL_CROSSPLAY = ['fabric-api', 'geyser', 'floodgate'];
+export const DEL_CROSSPLAY = ['fabric-api', 'geyser', 'floodgate', 'skinrestorer'];
 // Entornos en los que alcanza con tener el mod en el servidor, que es lo que necesita Bedrock.
 const ALCANZA_SERVIDOR = ['server_only', 'server_only_client_optional', 'dedicated_server_only', 'client_or_server', 'client_or_server_prefers_both'];
 const PIDE_CLIENTE = ['client_and_server', 'client_only', 'client_only_server_optional', 'singleplayer_only'];
@@ -38,6 +38,15 @@ export async function versionesCrossplay() {
   const lista = await pedir('/project/geyser/version?loaders=%5B%22fabric%22%5D&include_changelog=false');
   if (!lista?.length) throw new AppError('No encontré qué versiones acepta el crossplay.', 502);
   return lista[0].game_versions;
+}
+
+/** Versión de SkinRestorer para el servidor crossplay, o null si todavía no salió. */
+export async function versionSkins(minecraft) {
+  const lista = (await pedir('/project/skinrestorer/version?loaders=%5B%22fabric%22%5D&include_changelog=false')) ?? [];
+  // Desde la 26, el tercer número son solo arreglos: la de la 26.4 anda en la 26.4.1.
+  const base = /^\d{2}\.\d+\.\d+$/.test(minecraft) ? minecraft.replace(/\.\d+$/, '') : minecraft;
+  const de = (v) => lista.find((x) => x.game_versions.includes(v) && x.version_type === 'release');
+  return (de(minecraft) ?? de(base))?.id ?? null;
 }
 
 /** Busca los archivos por su huella: { sha1: { proyecto, bedrock } }. */

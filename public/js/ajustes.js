@@ -1,5 +1,6 @@
 import { pedir } from './api.js';
 import { avisar, h, preguntar } from './dom.js';
+import { editorPresentacion } from './presentacion.js';
 
 const opcion = (valor, texto, elegido) => h('option', { value: valor, selected: valor === elegido }, texto);
 const campo = (nombre, control, ayuda) =>
@@ -19,7 +20,6 @@ export function vistaAjustes(s, { correr, refrescar }) {
   const marca = (valor) => h('input', { type: 'checkbox', checked: valor });
   const e = {
     memoria: numero(c?.memoria ?? s.memoria, 1, 10),
-    motd: h('input', { type: 'text', value: o.motd, maxLength: 120 }),
     dificultad: h('select', {}, [['peaceful', 'Pacífico'], ['easy', 'Fácil'], ['normal', 'Normal'], ['hard', 'Difícil']].map(([v, t]) => opcion(v, t, o.dificultad))),
     modo: h('select', {}, [['survival', 'Supervivencia'], ['creative', 'Creativo'], ['adventure', 'Aventura']].map(([v, t]) => opcion(v, t, o.modo))),
     vision: numero(o.vision, 3, 32),
@@ -28,7 +28,13 @@ export function vistaAjustes(s, { correr, refrescar }) {
     soloLista: marca(o.soloLista),
     cuentasOriginales: marca(o.cuentasOriginales),
     consolas: marca(c?.consolas),
+    skins: marca(c?.skins ?? true),
   };
+  const presentacion = editorPresentacion(s);
+  const skins = tilde(e.skins, 'Mostrar las skins de las cuentas premium.', 'Sin "Exigir cuenta original", Minecraft no las busca: lo hace un mod en el servidor, por el nombre del jugador. Cada uno puede cambiarla con /skin set mojang Nombre.');
+  const verSkins = () => { skins.hidden = !s.crossplay || e.cuentasOriginales.checked; };
+  e.cuentasOriginales.addEventListener('change', verSkins);
+  verSkins();
   let orden = [];
   const vieja = h('p', { className: 'nota', hidden: true }, 'Bedrock ya pide una versión más nueva. Si ese jugador no puede entrar, elegí la última y guardá: antes se hace un backup completo.');
 
@@ -69,9 +75,10 @@ export function vistaAjustes(s, { correr, refrescar }) {
       ...(forge && { forge: build.value }),
       crossplay: s.crossplay,
       consolas: s.crossplay && e.consolas.checked,
+      skins: s.crossplay && e.skins.checked,
       memoria: Number(e.memoria.value),
       opciones: {
-        motd: e.motd.value, dificultad: e.dificultad.value, modo: e.modo.value,
+        ...presentacion.leer(), dificultad: e.dificultad.value, modo: e.modo.value,
         vision: Number(e.vision.value), semilla: e.semilla.value,
         pvp: e.pvp.checked, soloLista: e.soloLista.checked, cuentasOriginales: e.cuentasOriginales.checked,
       },
@@ -92,7 +99,10 @@ export function vistaAjustes(s, { correr, refrescar }) {
     }
     guardar.disabled = true;
     try {
-      const r = await correr(`/servidores/${s.id}/config`, datos, 'Ajustes guardados.', 'PUT');
+      const r = await correr(`/servidores/${s.id}/config`, datos, null, 'PUT');
+      await presentacion.guardarFoto();
+      avisar('Ajustes guardados.');
+      if (r?.faltaSkins) avisar(`El mod de skins todavía no salió para Minecraft ${datos.minecraft}. Cuando salga, volvé a guardar los ajustes.`, true);
       if (r?.reiniciar) avisar('Los cambios se aplican cuando reinicies el servidor.');
       refrescar();
     } catch (err) {
@@ -110,9 +120,9 @@ export function vistaAjustes(s, { correr, refrescar }) {
           campo('Minecraft', version, s.crossplay ? 'Con Bedrock hay que usar la última: su app se actualiza sola.' : 'Se descarga sola la próxima vez que prendas el servidor.'),
           forge && campo('Forge', build, 'Los jugadores necesitan la misma versión de Minecraft y los mismos mods.'),
           campo('Memoria (GB)', e.memoria, 'La VM tiene unos 11 GB y el sistema necesita lugar: con más de 8 se puede quedar sin memoria.'))),
+      presentacion.el,
       h('fieldset', {}, h('legend', {}, 'Partida'),
         h('div', { className: 'campos' },
-          campo('Nombre en la lista de servidores', e.motd),
           campo('Dificultad', e.dificultad),
           campo('Modo de juego', e.modo),
           campo('Distancia de visión', e.vision, 'En chunks. Más alta, más trabajo para la VM.'),
@@ -120,7 +130,8 @@ export function vistaAjustes(s, { correr, refrescar }) {
         s.crossplay && tilde(e.consolas, 'Mostrar el servidor a las consolas como partida de un amigo.', 'Opcional: necesita una cuenta de Microsoft aparte. Con una app de LAN en el celular no hace falta.'),
         tilde(e.pvp, 'Los jugadores se pueden pegar entre sí (PvP)'),
         tilde(e.soloLista, 'Entran solo los jugadores permitidos.', s.crossplay ? 'Desde la consola: whitelist add nombre (Java) o fwhitelist add nombre (Bedrock)' : 'Se agregan desde la consola: whitelist add nombre'),
-        tilde(e.cuentasOriginales, 'Exigir cuenta original de Minecraft.', s.crossplay ? 'Los de Bedrock entran con su cuenta de Microsoft, sin comprar Java.' : 'Sin esto, cualquiera puede entrar con el nombre de otro.')),
+        tilde(e.cuentasOriginales, 'Exigir cuenta original de Minecraft.', s.crossplay ? 'Los de Bedrock entran con su cuenta de Microsoft, sin comprar Java.' : 'Sin esto, cualquiera puede entrar con el nombre de otro.'),
+        skins),
       h('div', {}, guardar))],
   };
 }

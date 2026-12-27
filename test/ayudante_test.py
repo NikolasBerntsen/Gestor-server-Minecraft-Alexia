@@ -1,4 +1,5 @@
 """python test/ayudante_test.py: prueba en una carpeta temporal lo que corre en la VM."""
+import base64
 import hashlib
 import io
 import json
@@ -9,6 +10,7 @@ import os
 import sys
 import tarfile
 import tempfile
+import types
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -94,7 +96,12 @@ class Prueba(unittest.TestCase):
                 f.write(texto)
         self.copias = []
         a.backup_crear = lambda d: self.copias.append(d["tipo"])
+        self.en_linea("")
         return uno, dos
+
+    def en_linea(self, texto):
+        anterior, a.rcon = a.rcon, lambda *x, **y: types.SimpleNamespace(stdout=texto)
+        self.addCleanup(setattr, a, "rcon", anterior)
 
     def quedan(self):
         base = a.ruta("m", "data", "world")
@@ -111,6 +118,27 @@ class Prueba(unittest.TestCase):
         self.assertEqual(self.copias, ["mundo", "mundo"])
         with self.assertRaises(a.Falla):
             a.limpiar({"id": "m", "que": "jugadores", "jugador": "../x"})
+
+    def test_foto_del_servidor(self):
+        self.armar_mundo()
+        self.assertEqual(a.icono({"id": "m"}), {"png": None})
+        png = lambda lado: base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + lado.to_bytes(4, "big") * 2 + b"resto").decode()
+        a.icono_guardar({"id": "m", "png": png(64)})
+        self.assertEqual(a.icono({"id": "m"})["png"], png(64))
+        for mala in (png(128), base64.b64encode(b"GIF89a").decode()):
+            with self.assertRaises(a.Falla):
+                a.icono_guardar({"id": "m", "png": mala})
+        a.icono_guardar({"id": "m", "png": None})
+        self.assertEqual(a.icono({"id": "m"}), {"png": None})
+
+    def test_quien_acaba_de_entrar_figura_antes_del_primer_guardado(self):
+        uno, _ = self.armar_mundo()
+        nuevo = "560f54ed-f306-32a8-bea3-975153ba7c77"
+        self.en_linea("There are 2 of a max of 1000 players online: \x1b[0m.Ana (%s), Uno (%s)\n" % (nuevo, uno))
+        lista = {j["id"]: j for j in a.jugadores({"id": "m"})}
+        self.assertEqual(len(lista), 3)
+        self.assertEqual((lista[nuevo]["nombre"], lista[nuevo]["visto"], lista[nuevo]["conectado"]), (".Ana", None, True))
+        self.assertTrue(lista[uno]["conectado"] and lista[uno]["visto"])
 
     def test_nether_y_mundo_nuevo(self):
         self.armar_mundo()
