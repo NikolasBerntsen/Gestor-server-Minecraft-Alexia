@@ -3,7 +3,7 @@ import { vistaAjustes } from './ajustes.js';
 import { enviar, pedir, seguirTarea } from './api.js';
 import { vistaAvanzado } from './avanzado.js';
 import { vistaBackups } from './backups.js';
-import { mostrarConexion, selectorModo } from './conexion.js';
+import { copiable, copiar, mensajeDiscord, mostrarConexion, selectorModo } from './conexion.js';
 import { vistaConsola } from './consola.js';
 import { avisar, boton, h, preguntar, tamano } from './dom.js';
 import { vistaMods } from './mods.js';
@@ -163,8 +163,8 @@ function tarjeta(s) {
     h('dl', { className: 'datos' },
       h('dt', {}, 'Versión'),
       h('dd', {}, s.config ? `${s.config.minecraft}${s.config.forge ? `, Forge ${s.config.forge}` : ''}` : 'Elegila en Ajustes'),
-      h('dt', {}, 'Dirección'), h('dd', {}, s.direccion),
-      s.crossplay && [h('dt', {}, 'Bedrock'), h('dd', {}, `${s.direccion}, puerto ${s.puertos.bedrock}`)],
+      h('dt', {}, 'Java'), h('dd', {}, copiable(s.direccion, 'IP copiada.')),
+      s.crossplay && [h('dt', {}, 'Bedrock'), h('dd', {}, copiable(s.direccion, 'IP copiada.'), ' puerto ', copiable(String(s.puertos.bedrock), 'Puerto copiado.'))],
       s.uso && activo && [h('dt', {}, 'Consumo'), h('dd', {}, `${s.uso.ram.replace('GiB', ' GB').replace('MiB', ' MB')} de RAM, ${s.uso.cpu} de CPU`)]),
     j && contador(j),
     s.estado === 'fallando' && (s.motivos?.length
@@ -178,7 +178,9 @@ function tarjeta(s) {
       s.config && !activo && boton('Prender', () => accion(s.id, 'prender'), 'principal', { disabled: Boolean(t) }),
       activo && boton('Apagar', () => accion(s.id, 'apagar'), 'peligro', { disabled: Boolean(t) }),
       activo && boton('Reiniciar', () => accion(s.id, 'reiniciar'), '', { disabled: Boolean(t) }),
-      boton('Cómo conectarse', () => mostrarConexion(s))));
+      boton('Cómo conectarse', () => mostrarConexion(s)),
+      boton('Copiar IP', () => copiar(s.direccion, 'IP copiada.')),
+      boton('Copiar para Discord', () => copiar(mensajeDiscord(s), 'Mensaje copiado. Pegalo en Discord.'))));
 }
 
 function barra(pct) {
