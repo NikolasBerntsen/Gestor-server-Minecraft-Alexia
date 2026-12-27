@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SERVIDORES } from '../server/config.js';
 import { armarCompose, armarMotd, OPCIONES_INICIALES, validarOpciones } from '../server/services/compose.js';
-import { conDependencias, elegirVersion, sirveEnBedrock, versionSkins } from '../server/services/modrinth.js';
+import { conDependencias, elegirVersion, modsRecetas, sirveEnBedrock, versionSkins } from '../server/services/modrinth.js';
 import { comparar, elegirJava, listarForge } from '../server/services/versiones.js';
 
 const config = { minecraft: '1.20.1', forge: '47.4.32', java: 17, memoria: 8, opciones: OPCIONES_INICIALES };
@@ -112,4 +112,24 @@ test('todos los servidores llevan el mod de skins', () => {
   assert.equal(env('crossplay', { crossplay: true }).MODRINTH_PROJECTS, 'fabric-api,geyser,floodgate,skinrestorer:a');
   assert.equal(env('vanilla', { skinsMod: null }).TYPE, 'VANILLA');
   assert.equal('MODRINTH_PROJECTS' in env('modeado', { skinsMod: null }), false);
+});
+
+test('JEI va al servidor con lo que necesita, solo donde hace falta', async (t) => {
+  const v = (project_id, dependencies = []) => ({ id: `v-${project_id}`, project_id, version_type: 'beta', dependencies, files: [{ filename: `${project_id}.jar`, hashes: {} }] });
+  const pide = (project_id, dependency_type = 'required') => ({ project_id, dependency_type });
+  let hayConfig = true;
+  t.mock.method(globalThis, 'fetch', async (url) => ({
+    ok: true,
+    json: async () => {
+      if (url.includes('/project/jei/')) return [v('J', [pide('M'), pide('P7dR8mSH'), pide('X', 'optional')])];
+      return hayConfig ? [v('M')] : [];
+    },
+  }));
+  const recetas = await modsRecetas('26.4.1');
+  assert.deepEqual(recetas, { proyectos: ['J:v-J', 'M:v-M'], archivos: ['J.jar', 'M.jar'] });
+  assert.equal(await modsRecetas('1.20.1'), null);
+  hayConfig = false;
+  assert.equal(await modsRecetas('26.4.1'), null);
+  const { TYPE, MODRINTH_PROJECTS } = armarCompose(SERVIDORES.vanilla, { ...config, recetas }, true).services.mc.environment;
+  assert.deepEqual([TYPE, MODRINTH_PROJECTS], ['FABRIC', 'fabric-api,J:v-J,M:v-M']);
 });

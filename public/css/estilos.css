@@ -161,3 +161,6 @@ dialog ul, dialog ol { margin: 0; padding-left: 20px; }
 .instalacion { display: grid; gap: 16px; max-width: 620px; }
 .instalacion h2, .instalacion p { margin: 0; }
 .instalacion summary { cursor: pointer; margin-bottom: 10px; }
+
+.comandos, .permitidos { display: grid; gap: 12px; }
+.permitidos[inert] { opacity: .6; }

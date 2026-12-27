@@ -119,6 +119,38 @@ class Prueba(unittest.TestCase):
         with self.assertRaises(a.Falla):
             a.limpiar({"id": "m", "que": "jugadores", "jugador": "../x"})
 
+    def test_comandos_solo_para_los_elegidos(self):
+        uno, _ = self.armar_mundo()
+        archivo = a.ruta("m", "data", "ops.json")
+        dichos = []
+
+        def rcon(sid, orden, timeout=15):
+            if orden != "list uuids":
+                dichos.append(orden)
+            cual, _, nombre = orden.partition(" ")
+            hay = [o for o in a.leer_json(archivo, []) if o["name"] != nombre]
+            if cual == "op":
+                hay.append({"name": nombre})
+            if cual in ("op", "deop"):
+                a.escribir(archivo, json.dumps(hay))
+            return types.SimpleNamespace(returncode=0, stdout="")
+
+        for nombre, falso in (("rcon", rcon), ("corriendo", lambda sid: True)):
+            self.addCleanup(setattr, a, nombre, getattr(a, nombre))
+            setattr(a, nombre, falso)
+        guardar = lambda activo, nombres: a.comandos_guardar({"id": "m", "activo": activo, "nombres": nombres, "avisar": True})
+        a.escribir(archivo, json.dumps([{"name": "Consola"}]))
+        a.escribir(a.ruta("m", "data", "usercache.json"), json.dumps([{"name": "Ana", "uuid": uno}, {"name": "Nadie", "uuid": "1"}]))
+        self.assertEqual(a.comandos({"id": "m"}), {"activo": True, "nombres": ["Consola"], "pendientes": []})
+        self.assertEqual(guardar(True, ["ana", "Nadie"]), {"activo": True, "nombres": ["ana", "Nadie"], "pendientes": ["Nadie"], "fallaron": ["Nadie"]})
+        self.assertEqual(dichos, ["op Ana", "deop Consola"])
+        self.assertEqual(guardar(False, ["Ana"]), {"activo": False, "nombres": ["Ana"], "pendientes": [], "fallaron": []})
+        self.assertTrue(dichos[-1].startswith("tellraw @a "))
+        a.corriendo = lambda sid: False
+        with self.assertRaises(a.Falla):
+            guardar(True, ["Ana"])
+        self.assertEqual(guardar(False, ["Ana", "Beto"])["nombres"], ["Ana", "Beto"])
+
     def test_foto_del_servidor(self):
         self.armar_mundo()
         self.assertEqual(a.icono({"id": "m"}), {"png": None})

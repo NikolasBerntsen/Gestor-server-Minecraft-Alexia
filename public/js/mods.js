@@ -3,6 +3,7 @@ import { elegirCompatibles, elegirDesdeJava } from './compatibles.js';
 import { avisar, boton, h, preguntar, tamano, zona } from './dom.js';
 
 const NOMBRES = { forge: 'Forge', fabric: 'Fabric', neoforge: 'NeoForge', roto: 'archivo dañado', desconocido: 'no es un mod' };
+const PARA = { skinrestorer: 'para las skins', jei: 'para que JEI muestre las recetas', mezz_config: 'porque JEI lo necesita' };
 const avance = () => h('p', { className: 'suave', role: 'status' });
 
 export function vistaMods(s, { correr, prendido, actual }) {
@@ -53,7 +54,7 @@ export function vistaMods(s, { correr, prendido, actual }) {
           h('div', { className: 'nombre' }, m.titulo || m.archivo.replace(/\.jar(\.disabled)?$/, '')),
           h('div', { className: 'suave chico' }, m.archivo),
           !['desconocido', propio].includes(m.cargador) && h('span', { className: 'marca' }, `No es de ${NOMBRES[propio]}: ${NOMBRES[m.cargador]}`),
-          m.propio && h('span', { className: 'suave chico' }, m.id === 'skinrestorer' ? 'Lo pone el gestor para las skins' : 'Lo pone el gestor para que entre Bedrock'),
+          m.propio && h('span', { className: 'suave chico' }, `Lo pone el gestor ${PARA[m.id] ?? 'para que entre Bedrock'}`),
           crossplay && !m.propio && m.bedrock === 'no' && h('span', { className: 'marca' }, 'Con este mod no entra Bedrock'),
           crossplay && !m.propio && m.bedrock === 'duda' && h('span', { className: 'marca' }, 'Sin datos: probalo con el jugador de Bedrock'),
           !crossplay && m.solo_cliente && h('span', { className: 'marca' }, 'Solo para el jugador, puede trabar el servidor')),
