@@ -189,6 +189,30 @@ def guardar_config(d):
     return True
 
 
+def icono(d):
+    r = ruta(d["id"], "data", "server-icon.png")
+    if not os.path.isfile(r) or os.path.getsize(r) > 100000:
+        return {"png": None}
+    with open(r, "rb") as f:
+        return {"png": base64.b64encode(f.read()).decode()}
+
+
+def icono_guardar(d):
+    r = ruta(d["id"], "data", "server-icon.png")
+    if d["png"] is None:
+        borrar(r)
+        return True
+    datos = base64.b64decode(d["png"])
+    # Minecraft ignora la foto si no es un PNG de 64x64.
+    if datos[:8] != b"\x89PNG\r\n\x1a\n" or datos[12:24] != b"IHDR" + (64).to_bytes(4, "big") * 2:
+        raise Falla("La foto tiene que ser un PNG de 64x64.")
+    os.makedirs(os.path.dirname(r), exist_ok=True)
+    with open(r + ".parcial", "wb") as f:
+        f.write(datos)
+    os.replace(r + ".parcial", r)
+    return True
+
+
 # ---------------------------------------------------------------- prender y apagar
 
 def compose(sid, *args, timeout=900):
@@ -879,6 +903,14 @@ def borrar(r):
         os.remove(r)
 
 
+def conectados(sid):
+    try:
+        texto = re.sub(r"\x1b\[[0-9;]*m|§.", "", rcon(sid, "list uuids", timeout=6).stdout)
+    except subprocess.TimeoutExpired:
+        return {}
+    return {u: n for n, u in re.findall(r"([^\s,:]+) \(([0-9a-f-]{36})\)", texto)}
+
+
 def jugadores(d):
     mundo = carpeta_mundo(d["id"])
     nombres = {j["uuid"]: j["name"] for j in leer_json(ruta(d["id"], "data", "usercache.json"), [])}
@@ -888,8 +920,10 @@ def jugadores(d):
         for n in os.listdir(carpeta) if os.path.isdir(carpeta) else []:
             if re.match(r"^[0-9a-f-]{36}\.dat$", n):
                 vistos[n[:36]] = int(os.path.getmtime(os.path.join(carpeta, n)) * 1000)
-    return sorted(({"id": u, "nombre": nombres.get(u, ""), "visto": t} for u, t in vistos.items()),
-                  key=lambda j: -j["visto"])
+    # Minecraft crea el archivo de un jugador recién en el primer guardado, a los minutos o cuando sale.
+    ahora = conectados(d["id"])
+    return sorted(({"id": u, "nombre": ahora.get(u) or nombres.get(u, ""), "visto": vistos.get(u), "conectado": u in ahora}
+                   for u in set(vistos) | set(ahora)), key=lambda j: (not j["conectado"], -(j["visto"] or 0)))
 
 
 def limpiar(d):
@@ -964,7 +998,7 @@ def subida_borrar(d):
 
 
 ACCIONES = {f.__name__: f for f in (
-    estado, guardar_config, prender, apagar, comando, mods, mods_activar, mods_borrar, mods_agregar, mods_bajar, mods_empaquetar, jugadores, limpiar,
+    estado, guardar_config, icono, icono_guardar, prender, apagar, comando, mods, mods_activar, mods_borrar, mods_agregar, mods_bajar, mods_empaquetar, jugadores, limpiar,
     pack_analizar, pack_aplicar, backups, backup_crear, backup_ruta, backup_borrar, backup_restaurar,
     mundo_importar, subida_crear, subida_borrar)}
 

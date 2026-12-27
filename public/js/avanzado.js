@@ -46,24 +46,31 @@ export function vistaAvanzado(s, { correr, prendido, refrescar }) {
     detalle: `Se pierde todo lo construido ahí. Que salgan antes los que estén adentro, porque pueden aparecer dentro de una pared.${extra}`,
   });
 
+  let mostrados = null;
   async function cargarJugadores() {
     try {
       const lista = await pedir(`/servidores/${s.id}/jugadores`);
+      // Sin cambios no se redibuja, para no perder el foco ni la posición.
+      if (JSON.stringify(lista) === mostrados) return;
+      mostrados = JSON.stringify(lista);
       jugadores.replaceChildren(lista.length ? h('table', { className: 'tabla' },
         h('tbody', {}, lista.map((j) => h('tr', {},
-          h('td', {}, h('div', { className: 'nombre' }, j.nombre || j.id), h('div', { className: 'suave chico' }, `Última vez: ${fecha.format(j.visto)}`)),
+          h('td', {}, h('div', { className: 'nombre' }, j.nombre || j.id), h('div', { className: 'suave chico' }, j.conectado ? 'Jugando ahora' : `Última vez: ${fecha.format(j.visto)}`)),
           h('td', {}, boton('Reiniciar', () => hacer({
             titulo: `¿Reiniciar a ${j.nombre || 'este jugador'}?`, texto: 'Reiniciar jugador', datos: { que: 'jugadores', jugador: j.id }, listo: 'Jugador reiniciado.',
             detalle: 'Pierde el inventario, el cofre de Ender, la experiencia, los logros y las estadísticas. El mundo no cambia.',
           }), 'menor'))))))
         : h('p', { className: 'vacio' }, 'Todavía no entró nadie a este mundo.'));
     } catch (err) {
+      mostrados = null;
       jugadores.replaceChildren(h('p', { className: 'vacio' }, err.message));
     }
   }
 
   cargarJugadores();
+  const reloj = setInterval(() => !document.hidden && cargarJugadores(), 15000);
   return {
+    cerrar: () => clearInterval(reloj),
     el: [
       h('p', { className: 'suave' }, 'Se usan con el servidor apagado. Antes de borrar datos se guarda un backup.'),
       h('section', { className: 'bloques' }, h('h2', {}, 'Mundo'),

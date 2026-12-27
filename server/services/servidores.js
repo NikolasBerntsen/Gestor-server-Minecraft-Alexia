@@ -1,8 +1,9 @@
 import { vm } from '../ayudante.js';
 import { CONFIG, PUERTOS, SERVIDORES } from '../config.js';
 import { AppError } from '../errores.js';
-import { lanzar, tareaDe } from '../tareas.js';
+import { exclusiva, lanzar, tareaDe } from '../tareas.js';
 import { armarCompose, OPCIONES_INICIALES, validarMemoria, validarOpciones } from './compose.js';
+import { versionSkins } from './modrinth.js';
 import { comparar, resolver } from './versiones.js';
 
 const MINUTOS = 60 * 1000;
@@ -45,7 +46,7 @@ export async function verEstado() {
       direccion: CONFIG.ssh.host,
       puertos: PUERTOS,
       crossplay: esCrossplay(SERVIDORES[s.id], s.config),
-      opciones: s.config?.opciones ?? OPCIONES_INICIALES,
+      opciones: { ...OPCIONES_INICIALES, ...s.config?.opciones },
       tarea: tareaDe(s.id),
     })),
   };
@@ -65,14 +66,19 @@ export async function armarConfig(id, pedido, actual) {
   const forge = servidor.tipo === 'forge' ? String(pedido.forge || '') : null;
   const crossplay = esCrossplay(servidor, pedido);
   const { java } = await resolver(crossplay ? 'fabric' : servidor.tipo, minecraft, forge, actual?.crossplay && actual.minecraft);
+  const opciones = validarOpciones({ ...OPCIONES_INICIALES, ...pedido.opciones });
+  // Con cuentas originales las skins ya vienen de Mojang y el mod no hace falta.
+  const skins = crossplay && Boolean(pedido.skins) && !opciones.cuentasOriginales;
   return {
     minecraft,
     forge,
     java,
     crossplay,
     consolas: crossplay && Boolean(pedido.consolas),
+    skins,
+    skinsMod: skins ? await versionSkins(minecraft) : null,
     memoria: validarMemoria(pedido.memoria ?? servidor.memoria),
-    opciones: validarOpciones({ ...OPCIONES_INICIALES, ...pedido.opciones }),
+    opciones,
   };
 }
 
@@ -105,7 +111,7 @@ export async function configurar(id, pedido) {
       await vm('backup_crear', { id, tipo: 'completo', nombre: `antes-de-${config.minecraft}` }, { timeout: 60 * MINUTOS, avisar });
     }
     await escribirConfig(id, config);
-    return { reiniciar: ['prendido', 'arrancando'].includes(actual.estado) };
+    return { reiniciar: ['prendido', 'arrancando'].includes(actual.estado), faltaSkins: config.skins && !config.skinsMod };
   });
 }
 
@@ -137,6 +143,18 @@ export const reiniciar = (id) =>
 export function conEstado(id, titulo, trabajo, otros) {
   buscar(id);
   return lanzar(id, titulo, (avisar) => trabajo(avisar).finally(olvidarEstado), otros);
+}
+
+export function verIcono(id) {
+  buscar(id);
+  return vm('icono', { id });
+}
+
+/** `png` es la imagen de 64x64 en base64, o null para volver a la de siempre. */
+export function guardarIcono(id, png) {
+  buscar(id);
+  if (png !== null && !/^[A-Za-z0-9+/]{1,60000}={0,2}$/.test(png)) throw new AppError('La imagen no es válida.');
+  return exclusiva(id, 'Cambiando la foto', () => vm('icono_guardar', { id, png }));
 }
 
 export function enviarComando(id, comando) {

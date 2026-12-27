@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SERVIDORES } from '../server/config.js';
-import { armarCompose, OPCIONES_INICIALES, validarOpciones } from '../server/services/compose.js';
-import { conDependencias, elegirVersion, sirveEnBedrock } from '../server/services/modrinth.js';
+import { armarCompose, armarMotd, OPCIONES_INICIALES, validarOpciones } from '../server/services/compose.js';
+import { conDependencias, elegirVersion, sirveEnBedrock, versionSkins } from '../server/services/modrinth.js';
 import { comparar, elegirJava, listarForge } from '../server/services/versiones.js';
 
 const config = { minecraft: '1.20.1', forge: '47.4.32', java: 17, memoria: 8, opciones: OPCIONES_INICIALES };
@@ -84,4 +84,21 @@ test('solo acepta mods que alcanza con tener en el servidor', () => {
   const v = (environment, version_type) => ({ environment, version_type });
   assert.equal(elegirVersion([v('client_and_server', 'release')]), null);
   assert.equal(elegirVersion([v('server_only', 'beta'), v('server_only', 'release')]).version_type, 'release');
+});
+
+test('arma el nombre con color, negrita y segunda línea', () => {
+  assert.equal(armarMotd(OPCIONES_INICIALES), 'Servidor de Minecraft');
+  assert.equal(armarMotd({ ...OPCIONES_INICIALES, color: '6', negrita: true, descripcion: 'Hola' }), '§6§lServidor de Minecraft\n§rHola');
+  assert.throws(() => validarOpciones({ ...OPCIONES_INICIALES, color: 'k' }), /color/);
+});
+
+test('el mod de skins usa la versión justa o, desde la 26, la de su base', async (t) => {
+  const v = (id, juego, version_type = 'release') => ({ id, game_versions: [juego], version_type });
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => [v('b', '26.5', 'beta'), v('a', '26.4'), v('c', '1.21')] }));
+  assert.equal(await versionSkins('26.4.1'), 'a');
+  assert.equal(await versionSkins('26.5'), null);
+  assert.equal(await versionSkins('1.21.4'), null);
+  const env = (skinsMod) => armarCompose(SERVIDORES.vanilla, { ...config, crossplay: true, skinsMod }, true).services.mc.environment.MODRINTH_PROJECTS;
+  assert.match(env('a'), /,skinrestorer:a$/);
+  assert.doesNotMatch(env(null), /skin/);
 });

@@ -3,9 +3,15 @@ import { AppError } from '../errores.js';
 
 const DIFICULTADES = ['peaceful', 'easy', 'normal', 'hard'];
 const MODOS = ['survival', 'creative', 'adventure'];
+// Los códigos de color de Minecraft; vacío es el blanco grisáceo de siempre.
+const COLORES = ['', 'f', 'e', '6', 'c', 'd', '5', 'b', '9', 'a', '2'];
 
 export const OPCIONES_INICIALES = {
   motd: 'Servidor de Minecraft',
+  descripcion: '',
+  color: '',
+  negrita: false,
+  ocultarNombres: false,
   dificultad: 'normal',
   modo: 'survival',
   vision: 10,
@@ -31,6 +37,10 @@ const texto = (valor, max) => String(valor ?? '').replace(/[\r\n\0]/g, ' ').trim
 export function validarOpciones(o) {
   return {
     motd: texto(o.motd, 120),
+    descripcion: texto(o.descripcion, 120),
+    color: uno(o.color, COLORES, 'El color'),
+    negrita: Boolean(o.negrita),
+    ocultarNombres: Boolean(o.ocultarNombres),
     dificultad: uno(o.dificultad, DIFICULTADES, 'La dificultad'),
     modo: uno(o.modo, MODOS, 'El modo de juego'),
     vision: entero(o.vision, 3, 32, 'La distancia de visión'),
@@ -40,6 +50,9 @@ export function validarOpciones(o) {
     cuentasOriginales: Boolean(o.cuentasOriginales),
   };
 }
+
+export const armarMotd = (o) =>
+  `${o.color ? `§${o.color}` : ''}${o.negrita ? '§l' : ''}${o.motd}${o.descripcion ? `\n§r${o.descripcion}` : ''}`;
 
 export const validarMemoria = (valor) => entero(valor, 1, 10, 'La memoria');
 
@@ -55,14 +68,15 @@ export function armarCompose(servidor, config, eula) {
     ...(servidor.tipo === 'forge' && { FORGE_VERSION: config.forge, ALLOW_FLIGHT: 'true' }),
     // Al prender se bajan solos los más nuevos, porque Bedrock se actualiza en cada dispositivo sin preguntar.
     ...(config.crossplay && {
-      MODRINTH_PROJECTS: 'fabric-api,geyser,floodgate',
+      MODRINTH_PROJECTS: `fabric-api,geyser,floodgate${config.skinsMod ? `,skinrestorer:${config.skinsMod}` : ''}`,
       MODRINTH_PROJECTS_DEFAULT_VERSION_TYPE: 'beta',
       ENFORCE_SECURE_PROFILE: 'false',
     }),
     MEMORY: `${config.memoria}G`,
     USE_AIKAR_FLAGS: 'true',
     TZ: 'America/Argentina/Buenos_Aires',
-    MOTD: o.motd,
+    MOTD: armarMotd(o),
+    HIDE_ONLINE_PLAYERS: String(Boolean(o.ocultarNombres)),
     DIFFICULTY: o.dificultad,
     MODE: o.modo,
     MAX_PLAYERS: '1000',

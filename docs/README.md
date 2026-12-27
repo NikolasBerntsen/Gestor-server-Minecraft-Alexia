@@ -2,6 +2,7 @@
 
 - [Cómo conectarse](conectarse.md): pasos para cada jugador, en Java y en Bedrock.
 - [Java y Bedrock juntos](crossplay.md): los dos modos, qué mods sirven y qué hacer si Bedrock no entra.
+- [Foto, nombre y skins](apariencia.md): cómo se ve el servidor en la lista y las skins sin cuenta original.
 - [Opciones avanzadas](avanzado.md): mundo nuevo, reiniciar jugadores, regenerar dimensiones y reinstalar.
 - [Modpacks y mods](modpacks.md): qué archivos acepta y qué hace con cada uno.
 - [Instalación y actualizaciones](actualizaciones.md): otra PC, el cartel de versión nueva y cómo publicarla.

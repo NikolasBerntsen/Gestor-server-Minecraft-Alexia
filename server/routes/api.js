@@ -36,6 +36,8 @@ api.delete('/subidas/:subida', responder((req) => contenido.descartar(req.params
 
 const s = '/servidores/:id';
 api.put(`${s}/config`, json, responder((req) => servidores.configurar(req.params.id, req.body)));
+api.get(`${s}/icono`, responder((req) => servidores.verIcono(req.params.id)));
+api.put(`${s}/icono`, json, responder((req) => servidores.guardarIcono(req.params.id, req.body.png)));
 api.post(`${s}/prender`, json, responder((req) => servidores.prender(req.params.id, req.body)));
 api.post(`${s}/apagar`, responder((req) => servidores.apagar(req.params.id)));
 api.post(`${s}/reiniciar`, responder((req) => servidores.reiniciar(req.params.id)));

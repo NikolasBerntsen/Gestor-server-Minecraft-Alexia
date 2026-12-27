@@ -1,13 +1,15 @@
 {
   "name": "gestor-minecraft",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Panel local para manejar por SSH los servidores de Minecraft de una VM.",
   "repository": "NikolasBerntsen/Gestor-server-Minecraft-Alexia",
   "novedades": [
-    "El acceso directo del Escritorio se crea con doble clic en crear-acceso-directo.bat.",
-    "Cómo conectarse explica la entrada desde consolas con una app de LAN, sin crear una cuenta de Microsoft."
+    "Foto, color y segunda línea del servidor desde Ajustes, con una muestra.",
+    "Las skins de las cuentas premium se ven aunque no se exija cuenta original.",
+    "La lista de jugadores muestra a quien está jugando y se actualiza sola.",
+    "El gestor abre bien desde carpetas con paréntesis en el nombre."
   ],
   "scripts": {
     "start": "node server/index.js",
