@@ -117,7 +117,7 @@ export function vistaAjustes(s, { correr, refrescar }) {
           campo('Modo de juego', e.modo),
           campo('Distancia de visión', e.vision, 'En chunks. Más alta, más trabajo para la VM.'),
           campo('Semilla', e.semilla, 'Solo cuenta al crear un mundo nuevo.')),
-        s.crossplay && tilde(e.consolas, 'Permitir consolas (Xbox, PlayStation y Switch).', 'Necesita una cuenta de Microsoft aparte, que los jugadores agregan como amiga.'),
+        s.crossplay && tilde(e.consolas, 'Mostrar el servidor a las consolas como partida de un amigo.', 'Opcional: necesita una cuenta de Microsoft aparte. Con una app de LAN en el celular no hace falta.'),
         tilde(e.pvp, 'Los jugadores se pueden pegar entre sí (PvP)'),
         tilde(e.soloLista, 'Entran solo los jugadores permitidos.', s.crossplay ? 'Desde la consola: whitelist add nombre (Java) o fwhitelist add nombre (Bedrock)' : 'Se agregan desde la consola: whitelist add nombre'),
         tilde(e.cuentasOriginales, 'Exigir cuenta original de Minecraft.', s.crossplay ? 'Los de Bedrock entran con su cuenta de Microsoft, sin comprar Java.' : 'Sin esto, cualquiera puede entrar con el nombre de otro.')),

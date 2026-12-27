@@ -23,7 +23,14 @@ function guia(s) {
       'Actualizá Minecraft y entrá con tu cuenta de Microsoft.',
       `En Amigos, agregá a ${s.consolas?.nombre ?? 'la cuenta del servidor'} y esperá un minuto.`,
       'El servidor aparece entre las partidas de amigos: entrá desde ahí.',
-    ]) : [h('p', { className: 'suave chico' }, 'Para Xbox, PlayStation o Switch, activá Permitir consolas en Ajustes.')]),
+    ]) : pasos('Minecraft en PlayStation, Xbox o Switch', [
+      'Actualizá Minecraft y entrá con tu cuenta de Microsoft.',
+      'En un celular conectado al mismo Wi-Fi que la consola, instalá una app que muestre el servidor como partida LAN, por ejemplo BedrockTogether.',
+      `En la app poné la dirección ${s.direccion} y el puerto ${s.puertos.bedrock}, y tocá Run.`,
+      'Dejá la app abierta y la pantalla prendida.',
+      'En la consola entrá a Jugar y buscá la partida LAN en Mundos o en Amigos.',
+      'Si no aparece: sacá la VPN y los datos móviles del celular, no uses una red de invitados y, en iPhone, permitile a la app usar la red local. En Switch puede no aparecer.',
+    ])),
   ];
 }
 

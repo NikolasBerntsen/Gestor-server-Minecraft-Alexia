@@ -37,3 +37,4 @@ actualice; se resuelve reiniciando el servidor.
 1. Que estén abiertos los puertos TCP y UDP 19132 en la Security List de Oracle.
 2. Que el jugador tenga Minecraft actualizado.
 3. Reiniciar el servidor, para que baje el último Geyser.
+4. En una consola, repasar los pasos de la [app de LAN](conectarse.md#con-una-app-de-lan).
