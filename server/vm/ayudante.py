@@ -309,6 +309,52 @@ def comando(d):
     return r.stdout.strip()
 
 
+def con_permiso(sid):
+    return [o["name"] for o in leer_json(ruta(sid, "data", "ops.json"), []) or []]
+
+
+def comandos(d):
+    """Quiénes pueden usar comandos en el juego. Suma a los que recibieron el permiso desde la consola."""
+    tienen = con_permiso(d["id"])
+    elegidos = leer_json(ruta(d["id"], "comandos.json"), [])
+    vistos = {n.lower() for n in elegidos}
+    return {"activo": bool(tienen), "nombres": elegidos + [n for n in tienen if n.lower() not in vistos],
+            "pendientes": [n for n in elegidos if tienen and n.lower() not in {t.lower() for t in tienen}]}
+
+
+def nombre_conocido(sid, nombre):
+    """El nombre tal como entró al servidor, o None. Sin cuentas originales, `op` acepta a uno que nunca entró
+    pero lo anota con otro identificador, y el permiso no le llega."""
+    exacto = next((j["nombre"] for j in jugadores({"id": sid}) if j["nombre"].lower() == nombre.lower()), None)
+    opciones = (leer_json(ruta(sid, "gestor.json")) or {}).get("opciones", {})
+    return exacto or (nombre if opciones.get("cuentasOriginales") and not nombre.startswith(".") else None)
+
+
+def comandos_guardar(d):
+    sid = d["id"]
+    antes = con_permiso(sid)
+    quieren = {n.lower(): n for n in d["nombres"]} if d["activo"] else {}
+    faltan = [n for k, n in quieren.items() if k not in {a.lower() for a in antes}]
+    dar = [n for n in (nombre_conocido(sid, f) for f in faltan) if n]
+    sacar = [n for n in antes if n.lower() not in quieren]
+    if (faltan or sacar) and not corriendo(sid):
+        raise Falla("Prendé el servidor para cambiar los comandos.")
+    for orden, nombres in (("op", dar), ("deop", sacar)):
+        for n in nombres:
+            if rcon(sid, "%s %s" % (orden, n)).returncode != 0:
+                raise Falla("El servidor todavía no acepta comandos. Esperá a que termine de arrancar.")
+    if os.path.isdir(ruta(sid)):
+        escribir(ruta(sid, "comandos.json"), json.dumps(d["nombres"]))
+    ahora = con_permiso(sid)
+    if d["avisar"] and bool(antes) != bool(ahora):
+        texto = "Comandos activados para: %s" % ", ".join(ahora) if ahora else "Comandos desactivados"
+        rcon(sid, "tellraw @a " + json.dumps({"text": texto, "color": "gold"}))
+    # Minecraft no dice en el código de salida si pudo: se mira cómo quedó la lista.
+    quedaron = {n.lower() for n in ahora}
+    fallaron = [n for n in faltan if n.lower() not in quedaron] + [n for n in sacar if n.lower() in quedaron]
+    return dict(comandos(d), fallaron=fallaron)
+
+
 # ---------------------------------------------------------------- mods
 
 def campo(texto, clave):
@@ -998,7 +1044,7 @@ def subida_borrar(d):
 
 
 ACCIONES = {f.__name__: f for f in (
-    estado, guardar_config, icono, icono_guardar, prender, apagar, comando, mods, mods_activar, mods_borrar, mods_agregar, mods_bajar, mods_empaquetar, jugadores, limpiar,
+    estado, guardar_config, icono, icono_guardar, prender, apagar, comando, comandos, comandos_guardar, mods, mods_activar, mods_borrar, mods_agregar, mods_bajar, mods_empaquetar, jugadores, limpiar,
     pack_analizar, pack_aplicar, backups, backup_crear, backup_ruta, backup_borrar, backup_restaurar,
     mundo_importar, subida_crear, subida_borrar)}
 

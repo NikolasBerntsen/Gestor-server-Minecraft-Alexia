@@ -46,14 +46,13 @@ export const descartar = (subida) => vm('subida_borrar', { subida: validarSubida
 export async function verMods(id) {
   const tipo = conMods(id);
   const mods = await vm('mods', { id, huellas: tipo === 'fabric' });
-  if (tipo !== 'fabric') {
-    const { config } = (await verEstado()).servidores.find((s) => s.id === id);
-    return mods.map((m) => ({ ...m, propio: m.archivo === config?.skinsArchivo }));
-  }
+  const { config } = (await verEstado()).servidores.find((s) => s.id === id);
+  const nuestros = [config?.skinsArchivo, ...(config?.recetas?.archivos ?? [])];
+  if (tipo !== 'fabric') return mods.map((m) => ({ ...m, propio: nuestros.includes(m.archivo) }));
   const conocidos = await identificar(mods.map((m) => m.sha1)).catch(() => ({}));
   return mods.map((m) => ({
     ...m,
-    propio: DEL_CROSSPLAY.includes(m.id) || m.id === 'geyser-fabric',
+    propio: DEL_CROSSPLAY.includes(m.id) || m.id === 'geyser-fabric' || nuestros.includes(m.archivo),
     proyecto: conocidos[m.sha1]?.proyecto,
     bedrock: m.solo_cliente ? 'no' : conocidos[m.sha1]?.bedrock ?? 'duda',
   }));
@@ -105,9 +104,11 @@ export async function descargarMods(id, res) {
   const leeme = tipo === 'forge'
     ? `Mods del servidor.\n\n1. Instalá ${version}.\n2. Apretá Windows+R, escribí %appdata%\\.minecraft y copiá ahí la carpeta mods. Si ya había mods, sacalos antes.\n3. Abrí Minecraft con el perfil de Forge.\n`
     : `Mods del servidor crossplay (${version}).\n\nLos jugadores no necesitan instalarlos: van solo en el servidor.\n`;
+  // Con Forge, si el modpack trae JEI los jugadores también lo necesitan.
+  const sin = ['fabric-api', 'geyser-fabric', 'floodgate', 'skinrestorer', ...(tipo === 'fabric' ? ['jei', 'mezz_config'] : [])];
   const subida = crypto.randomUUID();
   try {
-    const { ruta, tamano } = await vm('mods_empaquetar', { id, subida, leeme, sin: ['fabric-api', 'geyser-fabric', 'floodgate', 'skinrestorer'] }, { timeout: 180000 });
+    const { ruta, tamano } = await vm('mods_empaquetar', { id, subida, leeme, sin }, { timeout: 180000 });
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Length', tamano);
     res.setHeader('Content-Disposition', `attachment; filename="mods-${id}${config ? `-${config.minecraft}` : ''}.zip"`);

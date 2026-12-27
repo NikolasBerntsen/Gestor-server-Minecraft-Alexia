@@ -1,8 +1,12 @@
 import { AppError } from '../errores.js';
+import { comparar } from './versiones.js';
 
 const API = 'https://api.modrinth.com/v2';
 // Los pone el servidor crossplay por su cuenta: no se instalan ni se tocan a mano.
 export const DEL_CROSSPLAY = ['fabric-api', 'geyser', 'floodgate', 'skinrestorer'];
+// También los pone el gestor; a diferencia de los otros, alguien pudo haberlos cargado antes a mano.
+const PUESTOS = [...DEL_CROSSPLAY, 'jei', 'mezzconfig'];
+const FABRIC_API = 'P7dR8mSH';
 // Entornos en los que alcanza con tener el mod en el servidor, que es lo que necesita Bedrock.
 const ALCANZA_SERVIDOR = ['server_only', 'server_only_client_optional', 'dedicated_server_only', 'client_or_server', 'client_or_server_prefers_both'];
 const PIDE_CLIENTE = ['client_and_server', 'client_only', 'client_only_server_optional', 'singleplayer_only'];
@@ -62,7 +66,7 @@ export async function buscarMods(texto, minecraft) {
     ['client_side:optional', 'client_side:unsupported'], ['server_side:required', 'server_side:optional']];
   const r = await pedir(`/search?${new URLSearchParams({ query: String(texto ?? '').slice(0, 80), limit: '20', index: texto ? 'relevance' : 'downloads', facets: JSON.stringify(facetas) })}`);
   return r.hits
-    .filter((x) => !DEL_CROSSPLAY.includes(x.slug))
+    .filter((x) => !PUESTOS.includes(x.slug))
     .map((x) => ({ id: x.project_id, slug: x.slug, titulo: x.title, detalle: x.description, descargas: x.downloads }));
 }
 
@@ -79,10 +83,24 @@ function archivoDe(version) {
   return { destino: f.filename, url: f.url, sha512: f.hashes.sha512 };
 }
 
+/**
+ * JEI para el servidor y lo que necesita, o null si no hay. Desde la 1.21.2 el servidor no manda las recetas
+ * a los jugadores, y JEI solo las recibe si también está del otro lado.
+ */
+export async function modsRecetas(minecraft) {
+  if (comparar(minecraft, '1.21.2') < 0) return null;
+  const jei = await versionPara('jei', minecraft);
+  if (!jei) return null;
+  const pide = jei.dependencies.filter((d) => d.dependency_type === 'required' && d.project_id !== FABRIC_API);
+  const versiones = [jei, ...await Promise.all(pide.map((d) => versionPara(d.project_id, minecraft)))];
+  if (versiones.includes(null)) return null;
+  return { proyectos: versiones.map((v) => `${v.project_id}:${v.id}`), archivos: versiones.map((v) => archivoDe(v).destino) };
+}
+
 /** Archivos de un mod y de los que necesita, sin repetir los que ya están. */
 export async function conDependencias(proyectos, minecraft, yaEstan = []) {
   const vistos = new Set(yaEstan);
-  for (const p of await pedir(`/projects?ids=${encodeURIComponent(JSON.stringify(DEL_CROSSPLAY))}`)) vistos.add(p.id);
+  for (const p of await pedir(`/projects?ids=${encodeURIComponent(JSON.stringify(PUESTOS))}`)) vistos.add(p.id);
   const archivos = new Map();
   let faltan = proyectos.filter((p) => !vistos.has(p));
   while (faltan.length) {

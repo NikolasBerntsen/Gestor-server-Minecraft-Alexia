@@ -10,7 +10,7 @@ function servicios() {
   const contexto = vm.createContext({
     ...tareas, AppError, comparar, CONFIG: { ssh: {} }, PUERTOS: {}, OPCIONES_INICIALES: {},
     SERVIDORES: { modeado: { tipo: 'forge' }, vanilla: { tipo: 'vanilla' } },
-    versionSkins: async () => ({ skinsMod: null, skinsArchivo: null }),
+    versionSkins: async () => ({ skinsMod: null, skinsArchivo: null }), modsRecetas: async () => null,
     resolver: async () => ({ java: 17 }), validarMemoria: Number, validarOpciones: (o) => o,
     vm: async (accion) => {
       if (accion === 'estado') return { servidores: [
@@ -111,4 +111,43 @@ test('al prender se suma el mod de skins, salvo que ya haya otro', async () => {
   assert.deepEqual(await probar({}, [jar('mio.jar')]), []);
   assert.deepEqual(await probar(puesto, [jar('a.jar')]), []);
   assert.deepEqual(await probar(puesto, [jar('a.jar'), jar('mio.jar')]), [null]);
+});
+
+test('al prender se suma JEI con Fabric, sin cambiar el que ya está ni duplicar uno puesto a mano', async () => {
+  const nueva = { proyectos: ['jei:n'], archivos: ['jei-n.jar'] };
+  const vieja = { proyectos: ['jei:v'], archivos: ['jei-v.jar'] };
+  const probar = async (id, recetas, mods = []) => {
+    const api = servicios();
+    api.SERVIDORES.crossplay = { tipo: 'fabric' };
+    const guardadas = [];
+    api.vm = async (accion, datos) => {
+      if (accion === 'estado') return { servidores: [{ id, config: { minecraft: '26.4.1', skinsMod: 'a', skinsArchivo: 'a.jar', recetas }, estado: 'apagado' }] };
+      if (accion === 'mods') return mods;
+      if (accion === 'guardar_config') guardadas.push(datos.config.recetas);
+      return true;
+    };
+    api.versionSkins = async () => ({ skinsMod: 'a', skinsArchivo: 'a.jar' });
+    api.modsRecetas = async () => nueva;
+    api.armarCompose = () => ({});
+    await api.prender(id);
+    await new Promise(setImmediate);
+    return guardadas;
+  };
+  const jar = (archivo) => ({ id: 'jei', archivo, activo: true });
+  assert.deepEqual(await probar('vanilla'), [nueva]);
+  assert.deepEqual(await probar('vanilla', vieja), []);
+  assert.deepEqual(await probar('crossplay', vieja, [jar('jei-v.jar')]), []);
+  assert.deepEqual(await probar('crossplay', null, [jar('mio.jar')]), []);
+  assert.deepEqual(await probar('modeado'), []);
+});
+
+test('los comandos solo aceptan nombres de jugador', async () => {
+  const api = servicios();
+  const recibidos = [];
+  api.vm = async (accion, datos) => recibidos.push(datos.nombres);
+  for (const nombres of [['a; stop'], ['a\nstop'], [''], 'Ana', [null]]) {
+    assert.throws(() => api.guardarComandos('vanilla', { activo: true, nombres }), /no es válido/);
+  }
+  await api.guardarComandos('vanilla', { activo: true, nombres: ['Ana', '.Beto'] });
+  assert.deepEqual(recibidos, [['Ana', '.Beto']]);
 });

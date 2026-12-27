@@ -3,7 +3,7 @@ import { CONFIG, PUERTOS, SERVIDORES } from '../config.js';
 import { AppError } from '../errores.js';
 import { exclusiva, lanzar, tareaDe } from '../tareas.js';
 import { armarCompose, OPCIONES_INICIALES, validarMemoria, validarOpciones } from './compose.js';
-import { versionSkins } from './modrinth.js';
+import { modsRecetas, versionSkins } from './modrinth.js';
 import { comparar, resolver } from './versiones.js';
 
 const MINUTOS = 60 * 1000;
@@ -60,28 +60,36 @@ export function leerDeNuevo() {
 const esCrossplay = (servidor, config) =>
   servidor.tipo === 'fabric' || (servidor.tipo === 'vanilla' && Boolean(config?.crossplay));
 
-/** Todos los servidores llevan el mod de skins, salvo que ya haya uno puesto a mano: dos no pueden convivir. */
-async function buscarSkins(id, minecraft, actual) {
+/**
+ * Mods que pone el gestor en el servidor: skins en todos y, con Fabric, las recetas para JEI. Si ya hay uno
+ * puesto a mano no se agrega otro, porque dos no pueden convivir.
+ */
+async function buscarAgregados(id, minecraft, actual) {
   const { tipo } = buscar(id);
-  if (tipo !== 'vanilla') {
-    const puestos = await vm('mods', { id });
-    if (puestos.some((m) => m.activo && ['skinrestorer', 'skinsrestorer'].includes(m.id) && m.archivo !== actual?.skinsArchivo)) {
-      return { skinsMod: null, skinsArchivo: null, skinsPropio: true };
-    }
-  }
+  const puestos = tipo === 'vanilla' ? [] : (await vm('mods', { id })).filter((m) => m.activo);
+  const aMano = (ids, nuestros) => puestos.some((m) => ids.includes(m.id) && !nuestros.includes(m.archivo));
+  const skinsPropio = aMano(['skinrestorer', 'skinsrestorer'], [actual?.skinsArchivo]);
+  const recetasPropio = tipo === 'forge' || aMano(['jei', 'mezz_config'], actual?.recetas?.archivos ?? []);
+  const sinSkins = { skinsMod: null, skinsArchivo: null };
   // Sin respuesta de Modrinth el servidor funciona igual, y se vuelve a buscar al prenderlo.
-  return versionSkins(minecraft, tipo === 'forge' ? 'forge' : 'fabric').catch(() => ({ skinsMod: null, skinsArchivo: null }));
+  const [skins, recetas] = await Promise.all([
+    skinsPropio ? sinSkins : versionSkins(minecraft, tipo === 'forge' ? 'forge' : 'fabric').catch(() => sinSkins),
+    recetasPropio ? null : modsRecetas(minecraft).catch(() => null),
+  ]);
+  return { ...skins, skinsPropio, recetas, recetasPropio };
 }
 
-/** Antes de prender, suma el mod de skins a los servidores que todavía no lo tienen. */
-async function asegurarSkins(id) {
+/** Antes de prender, suma los mods del gestor a los servidores que todavía no los tienen. */
+async function asegurarAgregados(id) {
   const { config } = (await leerDeNuevo()).servidores.find((s) => s.id === id);
-  const { tipo } = buscar(id);
-  if (!config || (config.skinsMod && tipo === 'vanilla')) return;
-  const encontrado = await buscarSkins(id, config.minecraft, config);
-  if (config.skinsMod && !encontrado.skinsPropio) return;
-  if ((config.skinsMod ?? null) === encontrado.skinsMod) return;
-  await escribirConfig(id, { ...config, ...encontrado, opciones: { ...OPCIONES_INICIALES, ...config.opciones } });
+  if (!config || (buscar(id).tipo === 'vanilla' && config.skinsMod && config.recetas)) return;
+  const nuevo = await buscarAgregados(id, config.minecraft, config);
+  // Lo que ya funciona no se cambia de versión solo.
+  if (config.skinsMod && !nuevo.skinsPropio) Object.assign(nuevo, { skinsMod: config.skinsMod, skinsArchivo: config.skinsArchivo });
+  if (config.recetas && !nuevo.recetasPropio) nuevo.recetas = config.recetas;
+  const igual = (config.skinsMod ?? null) === nuevo.skinsMod && JSON.stringify(config.recetas ?? null) === JSON.stringify(nuevo.recetas);
+  if (igual) return;
+  await escribirConfig(id, { ...config, ...nuevo, opciones: { ...OPCIONES_INICIALES, ...config.opciones } });
 }
 
 export async function armarConfig(id, pedido, actual) {
@@ -96,7 +104,7 @@ export async function armarConfig(id, pedido, actual) {
     java,
     crossplay,
     consolas: crossplay && Boolean(pedido.consolas),
-    ...await buscarSkins(id, minecraft, actual),
+    ...await buscarAgregados(id, minecraft, actual),
     memoria: validarMemoria(pedido.memoria ?? servidor.memoria),
     opciones: validarOpciones({ ...OPCIONES_INICIALES, ...pedido.opciones }),
   };
@@ -148,7 +156,7 @@ export async function prender(id, { apagarOtros = false } = {}) {
   const ocupado = Object.keys(SERVIDORES).find((o) => o !== id && tareaDe(o));
   if (ocupado) throw new AppError(`Esperá: ${buscar(ocupado).nombre} está ocupado con otra tarea.`, 409);
   return conEstado(id, 'Prendiendo', async (avisar) => {
-    await asegurarSkins(id);
+    await asegurarAgregados(id);
     return vm('prender', { id, apagar }, { timeout: 20 * MINUTOS, avisar });
   }, apagar);
 }
@@ -159,7 +167,7 @@ export const apagar = (id) =>
 export const reiniciar = (id) =>
   conEstado(id, 'Reiniciando', async (avisar) => {
     await vm('apagar', { id }, { timeout: 4 * MINUTOS, avisar });
-    await asegurarSkins(id);
+    await asegurarAgregados(id);
     await vm('prender', { id }, { timeout: 20 * MINUTOS, avisar });
   });
 
@@ -179,6 +187,21 @@ export function guardarIcono(id, png) {
   buscar(id);
   if (png !== null && !/^[A-Za-z0-9+/]{1,60000}={0,2}$/.test(png)) throw new AppError('La imagen no es válida.');
   return exclusiva(id, 'Cambiando la foto', () => vm('icono_guardar', { id, png }));
+}
+
+export function verComandos(id) {
+  buscar(id);
+  return vm('comandos', { id });
+}
+
+/** Da o saca el permiso para usar comandos en el juego a los jugadores elegidos. */
+export function guardarComandos(id, { activo, nombres, avisar }) {
+  buscar(id);
+  if (!Array.isArray(nombres) || nombres.length > 100 || nombres.some((n) => typeof n !== 'string' || !/^[.*]?\w{1,16}$/.test(n))) {
+    throw new AppError('Hay un nombre de jugador que no es válido.');
+  }
+  return exclusiva(id, 'Cambiando los comandos', () =>
+    vm('comandos_guardar', { id, activo: Boolean(activo), nombres, avisar: Boolean(avisar) }, { timeout: 5 * MINUTOS }));
 }
 
 export function enviarComando(id, comando) {

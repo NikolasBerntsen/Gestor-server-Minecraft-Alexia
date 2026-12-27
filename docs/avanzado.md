@@ -15,3 +15,12 @@ guarda un backup llamado `antes-de-reiniciar`; para deshacer, se restaura desde 
 - Minecraft guarda los inventarios adentro del mundo: por eso un mundo nuevo también reinicia a los jugadores.
 - Al regenerar el End antes de la versión 26.1, el dragón ya derrotado no vuelve solo.
 - Los backups no se borran solos. Después de varios reinicios conviene eliminar los que sobren.
+
+## Comandos en el juego
+
+En la pestaña **Comandos** se activan o desactivan los cheats (`/gamemode`, `/give`, `/tp`) para los jugadores
+elegidos. El gestor les da o les saca el permiso con `op` y `deop`, con el servidor prendido, y puede avisar en el chat.
+
+- El permiso es de nivel 2: alcanza para esos comandos, pero no para apagar el servidor, expulsar ni dar permiso a otros.
+- El jugador tiene que haber entrado al menos una vez; si no, Minecraft anota el permiso con otra identidad.
+- Los que reciben `op` desde la consola también aparecen en la lista.

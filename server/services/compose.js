@@ -61,16 +61,18 @@ export function armarCompose(servidor, config, eula) {
   if (!eula) throw new AppError('Falta aceptar el EULA de Minecraft: poné EULA_ACEPTADO=true en el .env.');
   const o = config.opciones;
   const { java, bedrock } = PUERTOS;
+  // Fabric carga los mods del servidor y deja entrar a cualquiera con el Minecraft común.
+  const fabric = config.crossplay || (servidor.tipo === 'vanilla' && Boolean(config.skinsMod || config.recetas));
   // Al prender se bajan solos los más nuevos, porque Bedrock se actualiza en cada dispositivo sin preguntar.
   const proyectos = [
-    ...(servidor.tipo !== 'forge' && (config.crossplay || config.skinsMod) ? ['fabric-api'] : []),
+    ...(fabric ? ['fabric-api'] : []),
     ...(config.crossplay ? ['geyser', 'floodgate'] : []),
     ...(config.skinsMod ? [`skinrestorer:${config.skinsMod}`] : []),
+    ...(config.recetas?.proyectos ?? []),
   ];
   const env = {
     EULA: 'TRUE',
-    // Fabric carga el mod de skins y deja entrar a cualquiera con el Minecraft común.
-    TYPE: config.crossplay || (servidor.tipo === 'vanilla' && config.skinsMod) ? 'FABRIC' : servidor.tipo.toUpperCase(),
+    TYPE: fabric ? 'FABRIC' : servidor.tipo.toUpperCase(),
     VERSION: config.minecraft,
     ...(servidor.tipo === 'forge' && { FORGE_VERSION: config.forge, ALLOW_FLIGHT: 'true' }),
     ...(proyectos.length && { MODRINTH_PROJECTS: proyectos.join(','), MODRINTH_PROJECTS_DEFAULT_VERSION_TYPE: 'beta' }),
@@ -87,6 +89,8 @@ export function armarCompose(servidor, config, eula) {
     SEED: o.semilla,
     PVP: String(o.pvp),
     ONLINE_MODE: String(o.cuentasOriginales),
+    // Alcanza para los comandos del juego, pero no para apagar, expulsar ni darle permiso a otro.
+    OP_PERMISSION_LEVEL: '2',
     ENABLE_WHITELIST: String(o.soloLista),
     ENFORCE_WHITELIST: String(o.soloLista),
   };
