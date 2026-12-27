@@ -17,7 +17,7 @@ Doble clic en `start.bat` o en el acceso directo del Escritorio, que se crea con
 `crear-acceso-directo.bat`. El panel abre en http://localhost:4488. Para cerrarlo está el botón
 **Cerrar gestor**; los servidores siguen como estaban.
 
-La primera vez hay que copiar `.env.example` como `.env` y completar los datos de la VM. Hace falta
+La primera vez pide la IP de la VM y el archivo de la clave SSH; quedan guardados solo en esa PC. Hace falta
 Node.js 20 o superior, y en la VM, Docker con Compose y Python 3.8 o superior.
 
 ## Carpetas

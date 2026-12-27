@@ -6,6 +6,7 @@ import { vistaBackups } from './backups.js';
 import { copiable, copiar, mensajeDiscord, mostrarConexion, selectorModo } from './conexion.js';
 import { vistaConsola } from './consola.js';
 import { avisar, boton, h, preguntar, tamano } from './dom.js';
+import { mostrarInstalacion } from './instalacion.js';
 import { vistaMods } from './mods.js';
 
 const $ = (id) => document.getElementById(id);
@@ -247,6 +248,19 @@ $('salir').addEventListener('click', async () => {
   }
 });
 
-vigilarActualizaciones();
-refrescar();
-const reloj = setInterval(() => !document.hidden && refrescar(), 5000);
+let reloj = null;
+async function empezar() {
+  vigilarActualizaciones();
+  try {
+    const conexion = await pedir('/conexion');
+    if (conexion.falta || window.location.search === '?conexion') {
+      mostrarInstalacion(conexion);
+      return;
+    }
+  } catch (err) {
+    avisar(err.message, true);
+  }
+  refrescar();
+  reloj = setInterval(() => !document.hidden && refrescar(), 5000);
+}
+empezar();
