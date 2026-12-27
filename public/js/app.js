@@ -118,7 +118,7 @@ async function cambiarModo(s, crossplay) {
   }
   try {
     if (s.estado !== 'apagado') throw new Error('Apagá el servidor antes de cambiar quiénes pueden entrar.');
-    const { minecraft, memoria, opciones, consolas, skins } = s.config;
+    const { minecraft, memoria, opciones, consolas } = s.config;
     const aceptadas = crossplay ? (await pedir('/versiones/fabric')).map((v) => v.id) : [minecraft];
     const nueva = aceptadas.includes(minecraft) ? minecraft : aceptadas[0];
     if (nueva !== minecraft) {
@@ -129,7 +129,7 @@ async function cambiarModo(s, crossplay) {
       });
       if (!si) return;
     }
-    await correrEn(s.id, `/servidores/${s.id}/config`, { minecraft: nueva, memoria, opciones, crossplay, consolas, skins: skins ?? true },
+    await correrEn(s.id, `/servidores/${s.id}/config`, { minecraft: nueva, memoria, opciones, crossplay, consolas },
       crossplay ? 'Listo: van a poder entrar Java y Bedrock.' : 'Listo: va a entrar solo Java.', 'PUT');
     elegir(s.id);
   } catch (err) {

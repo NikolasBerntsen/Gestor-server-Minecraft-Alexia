@@ -93,12 +93,23 @@ test('arma el nombre con color, negrita y segunda línea', () => {
 });
 
 test('el mod de skins usa la versión justa o, desde la 26, la de su base', async (t) => {
-  const v = (id, juego, version_type = 'release') => ({ id, game_versions: [juego], version_type });
-  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => [v('b', '26.5', 'beta'), v('a', '26.4'), v('c', '1.21')] }));
-  assert.equal(await versionSkins('26.4.1'), 'a');
-  assert.equal(await versionSkins('26.5'), null);
-  assert.equal(await versionSkins('1.21.4'), null);
-  const env = (skinsMod) => armarCompose(SERVIDORES.vanilla, { ...config, crossplay: true, skinsMod }, true).services.mc.environment.MODRINTH_PROJECTS;
-  assert.match(env('a'), /,skinrestorer:a$/);
-  assert.doesNotMatch(env(null), /skin/);
+  const v = (id, juego, version_type = 'release') => ({ id, game_versions: [juego], version_type, files: [{ primary: true, filename: `${id}.jar`, hashes: {} }] });
+  const pedidos = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    pedidos.push(url);
+    return { ok: true, json: async () => [v('b', '26.5', 'beta'), v('a', '26.4'), v('c', '1.21')] };
+  });
+  assert.deepEqual(await versionSkins('26.4.1', 'forge'), { skinsMod: 'a', skinsArchivo: 'a.jar' });
+  assert.match(pedidos[0], /forge/);
+  assert.equal((await versionSkins('26.5', 'fabric')).skinsMod, null);
+  assert.equal((await versionSkins('1.21.4', 'fabric')).skinsMod, null);
+});
+
+test('todos los servidores llevan el mod de skins', () => {
+  const env = (id, extra) => armarCompose(SERVIDORES[id], { ...config, skinsMod: 'a', ...extra }, true).services.mc.environment;
+  assert.deepEqual([env('vanilla').TYPE, env('vanilla').MODRINTH_PROJECTS], ['FABRIC', 'fabric-api,skinrestorer:a']);
+  assert.deepEqual([env('modeado').TYPE, env('modeado').MODRINTH_PROJECTS], ['FORGE', 'skinrestorer:a']);
+  assert.equal(env('crossplay', { crossplay: true }).MODRINTH_PROJECTS, 'fabric-api,geyser,floodgate,skinrestorer:a');
+  assert.equal(env('vanilla', { skinsMod: null }).TYPE, 'VANILLA');
+  assert.equal('MODRINTH_PROJECTS' in env('modeado', { skinsMod: null }), false);
 });

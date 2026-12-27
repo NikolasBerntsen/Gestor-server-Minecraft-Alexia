@@ -61,17 +61,20 @@ export function armarCompose(servidor, config, eula) {
   if (!eula) throw new AppError('Falta aceptar el EULA de Minecraft: poné EULA_ACEPTADO=true en el .env.');
   const o = config.opciones;
   const { java, bedrock } = PUERTOS;
+  // Al prender se bajan solos los más nuevos, porque Bedrock se actualiza en cada dispositivo sin preguntar.
+  const proyectos = [
+    ...(servidor.tipo !== 'forge' && (config.crossplay || config.skinsMod) ? ['fabric-api'] : []),
+    ...(config.crossplay ? ['geyser', 'floodgate'] : []),
+    ...(config.skinsMod ? [`skinrestorer:${config.skinsMod}`] : []),
+  ];
   const env = {
     EULA: 'TRUE',
-    TYPE: config.crossplay ? 'FABRIC' : servidor.tipo.toUpperCase(),
+    // Fabric carga el mod de skins y deja entrar a cualquiera con el Minecraft común.
+    TYPE: config.crossplay || (servidor.tipo === 'vanilla' && config.skinsMod) ? 'FABRIC' : servidor.tipo.toUpperCase(),
     VERSION: config.minecraft,
     ...(servidor.tipo === 'forge' && { FORGE_VERSION: config.forge, ALLOW_FLIGHT: 'true' }),
-    // Al prender se bajan solos los más nuevos, porque Bedrock se actualiza en cada dispositivo sin preguntar.
-    ...(config.crossplay && {
-      MODRINTH_PROJECTS: `fabric-api,geyser,floodgate${config.skinsMod ? `,skinrestorer:${config.skinsMod}` : ''}`,
-      MODRINTH_PROJECTS_DEFAULT_VERSION_TYPE: 'beta',
-      ENFORCE_SECURE_PROFILE: 'false',
-    }),
+    ...(proyectos.length && { MODRINTH_PROJECTS: proyectos.join(','), MODRINTH_PROJECTS_DEFAULT_VERSION_TYPE: 'beta' }),
+    ...(config.crossplay && { ENFORCE_SECURE_PROFILE: 'false' }),
     MEMORY: `${config.memoria}G`,
     USE_AIKAR_FLAGS: 'true',
     TZ: 'America/Argentina/Buenos_Aires',
