@@ -1,14 +1,12 @@
 {
   "name": "gestor-minecraft",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Panel local para manejar por SSH los servidores de Minecraft de una VM.",
   "repository": "NikolasBerntsen/Gestor-server-Minecraft-Alexia",
   "novedades": [
-    "Backups, restauraciones y reinicios más seguros.",
-    "Dos acciones a la vez ya no se pisan.",
-    "Un modpack de una versión anterior pide confirmación antes de bajar el servidor."
+    "Cómo conectarse explica la entrada desde consolas con una app de LAN, sin crear una cuenta de Microsoft."
   ],
   "scripts": {
     "start": "node server/index.js",
