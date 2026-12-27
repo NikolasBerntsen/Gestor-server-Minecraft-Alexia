@@ -43,6 +43,7 @@ alcanza con que esté en **Java y Bedrock** y prendido.
    [BedrockTogether](https://bedrocktogether.net).
 3. Cargar la IP de la VM y el puerto 19132, y tocar **Run**. Dejar la app abierta y la pantalla prendida.
 4. En la consola, entrar a **Jugar** y buscar la partida LAN, en **Mundos** o en **Amigos** según la versión.
+   Si pregunta si se confía en el servidor, aceptar.
 
 Cada casa necesita su celular con la app. La consola puede pedir su suscripción para jugar en línea.
 

@@ -109,7 +109,7 @@ export function vistaAjustes(s, { correr, refrescar }) {
         h('div', { className: 'campos' },
           campo('Minecraft', version, s.crossplay ? 'Con Bedrock hay que usar la última: su app se actualiza sola.' : 'Se descarga sola la próxima vez que prendas el servidor.'),
           forge && campo('Forge', build, 'Los jugadores necesitan la misma versión de Minecraft y los mismos mods.'),
-          campo('Memoria (GB)', e.memoria, 'La VM tiene unos 11 GB para repartir.'))),
+          campo('Memoria (GB)', e.memoria, 'La VM tiene unos 11 GB y el sistema necesita lugar: con más de 8 se puede quedar sin memoria.'))),
       h('fieldset', {}, h('legend', {}, 'Partida'),
         h('div', { className: 'campos' },
           campo('Nombre en la lista de servidores', e.motd),
