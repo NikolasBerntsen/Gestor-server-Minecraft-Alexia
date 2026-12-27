@@ -2,6 +2,8 @@
 chcp 65001 >nul
 title Gestor de Minecraft
 cd /d "%~dp0"
+rem El paquete listo para usar trae su propio Node.js en esta carpeta.
+if exist "%~dp0node\node.exe" set "PATH=%~dp0node;%PATH%"
 
 where node >nul 2>nul
 if errorlevel 1 (
