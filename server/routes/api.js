@@ -1,5 +1,6 @@
 import express, { Router } from 'express';
 import { SERVIDORES } from '../config.js';
+import { guardarConexion, verConexion } from '../services/conexion.js';
 import * as contenido from '../services/contenido.js';
 import * as servidores from '../services/servidores.js';
 import { listarForge, listarVersiones } from '../services/versiones.js';
@@ -25,6 +26,8 @@ const descarga = (accion) => async (req, res, next) => {
 };
 const json = express.json({ limit: '1mb' });
 
+api.get('/conexion', responder(() => verConexion()));
+api.post('/conexion', json, responder((req) => guardarConexion(req.body)));
 api.get('/estado', responder(() => servidores.verEstado()));
 api.get('/tareas/:tarea', responder((req) => verTarea(req.params.tarea)));
 api.get('/versiones/:tipo(vanilla|forge|fabric)', responder((req) => listarVersiones(req.params.tipo)));

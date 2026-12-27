@@ -1,11 +1,12 @@
 {
   "name": "gestor-minecraft",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "description": "Panel local para manejar por SSH los servidores de Minecraft de una VM.",
   "repository": "NikolasBerntsen/Gestor-server-Minecraft-Alexia",
   "novedades": [
+    "La primera vez pide la IP de la VM y la clave SSH, y se pueden cambiar desde Configuración.",
     "Botones para copiar la IP y un mensaje listo para pegar en Discord.",
     "Foto, color y segunda línea del servidor desde Ajustes, con una muestra.",
     "Las skins de las cuentas premium se ven aunque no se exija cuenta original.",

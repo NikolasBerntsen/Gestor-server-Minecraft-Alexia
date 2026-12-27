@@ -89,7 +89,8 @@ export async function abrirConfiguracion() {
     titulo: 'Configuración',
     cuerpo: [
       h('dl', { className: 'datos' }, h('dt', {}, 'Versión del gestor'), version),
-      estado, novedades, h('div', { className: 'fila' }, buscador, instalar),
+      estado, novedades, h('div', { className: 'fila' }, buscador, instalar,
+        boton('Cambiar la VM o la clave', () => window.location.replace('/?conexion'))),
     ],
     botones: [], cancelar: 'Cerrar',
   });

@@ -3,11 +3,12 @@
 ## Instalarlo en otra PC
 
 1. Instalar [Node.js](https://nodejs.org) 20 o superior.
-2. Bajar el repositorio en una carpeta fija. Mientras sea privado, clonarlo con GitHub Desktop y una cuenta
-   con acceso; si es público, alcanza con **Code → Download ZIP**.
-3. Copiar `.env.example` como `.env` y completar la IP de la VM y la ruta de la clave SSH. Si la clave está
-   en la misma carpeta, alcanza con su nombre; los archivos `.key` no se suben a Git.
-4. Doble clic en `start.bat`. Para el acceso directo del Escritorio, doble clic en `crear-acceso-directo.bat`.
+2. Bajar el repositorio con **Code → Download ZIP** y descomprimirlo en una carpeta fija.
+3. Doble clic en `start.bat`. Para el acceso directo del Escritorio, doble clic en `crear-acceso-directo.bat`.
+4. La primera vez, el panel pide la IP de la VM y el archivo de la clave SSH. Prueba la conexión y, si entra,
+   los guarda en la carpeta del gestor (`.env` y un archivo `.key`), que Git ignora.
+
+Para cambiarlos después: **Configuración → Cambiar la VM o la clave**.
 
 La clave SSH da control total de la VM: conviene que cada persona tenga la suya, así se puede quitar una
 sin cambiar las demás.
@@ -22,7 +23,7 @@ reemplaza y se vuelve a abrir.
 - Si la descarga falla, queda la versión que estaba.
 - En una carpeta clonada con Git descarga los cambios y aplica el avance directo al commit revisado.
   Si hay cambios locales en conflicto, no actualiza.
-- El repositorio tiene que ser público, salvo en las PC donde se clonó con Git y una cuenta con acceso.
+- El repositorio tiene que ser público: no poner nunca en él la IP, la clave ni el `.env`.
 
 ## Publicar una versión nueva
 

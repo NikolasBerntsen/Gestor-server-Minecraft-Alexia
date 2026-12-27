@@ -20,4 +20,4 @@ minecraft/
   *Mundo* guarda el mundo, los operadores y las listas; *Completo* suma mods, configuración y versión.
 - **Seguridad:** el panel escucha solo en `127.0.0.1` y la clave SSH no sale de la PC. La huella de la VM
   se guarda en `known_host.json`; si se recrea la VM, hay que borrar ese archivo.
-- **EULA:** los servidores arrancan solo con `EULA_ACEPTADO=true` en el `.env`.
+- **EULA:** los servidores arrancan solo si se aceptó al conectar la VM (`EULA_ACEPTADO=true` en el `.env`).

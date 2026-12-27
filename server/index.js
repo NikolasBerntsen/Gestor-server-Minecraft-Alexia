@@ -85,7 +85,7 @@ function abrirNavegador() {
 }
 
 const servidor = app.listen(CONFIG.puerto, '127.0.0.1', () => {
-  console.log(`\n  Gestor de Minecraft: ${URL_PANEL}\n  VM: ${CONFIG.ssh.username}@${CONFIG.ssh.host}\n`);
+  console.log(`\n  Gestor de Minecraft: ${URL_PANEL}\n  VM: ${CONFIG.ssh.host || 'sin configurar'}\n`);
   abrirNavegador();
 });
 servidor.requestTimeout = 0;

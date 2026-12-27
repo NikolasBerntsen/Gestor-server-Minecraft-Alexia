@@ -11,11 +11,6 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-if not exist ".env" (
-    echo  Falta el archivo .env. Copiá .env.example como .env y completá los datos de la VM.
-    pause
-    exit /b 1
-)
 if exist ".instalar" goto :instalar
 if not exist "node_modules\ssh2\package.json" goto :instalar
 if not exist "node_modules\express\package.json" goto :instalar

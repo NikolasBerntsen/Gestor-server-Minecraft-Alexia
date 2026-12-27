@@ -23,15 +23,15 @@ function explicar(err) {
   if (['EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT'].includes(err?.code) || /timed? ?out/i.test(texto))
     return 'No se puede llegar a la VM. Fijate si está encendida y si tenés internet.';
   if (/authentication methods failed/i.test(texto))
-    return 'La VM rechazó la clave SSH. Revisá SSH_USER y SSH_KEY_PATH en el .env.';
-  if (/privateKey|parse/i.test(texto)) return 'No se pudo leer la clave SSH indicada en el .env.';
+    return 'La VM rechazó la clave SSH. Fijate que sea la de esta VM y que el usuario esté bien.';
+  if (/privateKey|parse/i.test(texto)) return 'No se pudo leer la clave SSH.';
   return texto;
 }
 
 // Confianza al primer uso: se anota la huella de la VM y, si después cambia, no se conecta.
-function huellaValida(clave) {
+function huellaValida({ host, port }, clave) {
   const huella = crypto.createHash('sha256').update(clave).digest('base64');
-  const destino = `${CONFIG.ssh.host}:${CONFIG.ssh.port}`;
+  const destino = `${host}:${port}`;
   let conocidas = {};
   if (fs.existsSync(ARCHIVO_HUELLA)) conocidas = JSON.parse(fs.readFileSync(ARCHIVO_HUELLA, 'utf8'));
   if (conocidas[destino]) return conocidas[destino] === huella;
@@ -40,21 +40,19 @@ function huellaValida(clave) {
   return true;
 }
 
-function abrir() {
+function leerClave() {
+  try {
+    return fs.readFileSync(path.resolve(RAIZ, CONFIG.ssh.keyPath || ''));
+  } catch {
+    throw new AppError('No encuentro la clave SSH en esta PC. Cargala desde Configuración.', 502);
+  }
+}
+
+function abrir(destino, privateKey) {
   return new Promise((resolve, reject) => {
-    let privateKey;
-    try {
-      privateKey = fs.readFileSync(path.resolve(RAIZ, CONFIG.ssh.keyPath || ''));
-    } catch {
-      reject(new AppError(`No encuentro la clave SSH en ${CONFIG.ssh.keyPath}. Revisá SSH_KEY_PATH en el .env.`, 502));
-      return;
-    }
     const c = new Client();
     let huellaMal = false;
-    c.on('ready', () => {
-      cliente = c;
-      resolve(c);
-    });
+    c.on('ready', () => resolve(c));
     c.on('error', (err) => {
       reject(new AppError(
         huellaMal
@@ -69,14 +67,14 @@ function abrir() {
     });
     try {
       c.connect({
-        host: CONFIG.ssh.host,
-        port: CONFIG.ssh.port,
-        username: CONFIG.ssh.username,
+        host: destino.host,
+        port: destino.port,
+        username: destino.username,
         privateKey,
         keepaliveInterval: 10000,
         readyTimeout: 15000,
         hostVerifier: (clave) => {
-          huellaMal = !huellaValida(clave);
+          huellaMal = !huellaValida(destino, clave);
           return !huellaMal;
         },
       });
@@ -88,9 +86,22 @@ function abrir() {
 
 async function conectar() {
   if (cliente) return cliente;
-  conectando ??= abrir().finally(() => {
-    conectando = null;
-  });
+  if (!conectando) {
+    const intento = (async () => abrir(CONFIG.ssh, leerClave()))()
+      .then((c) => {
+        // Si mientras tanto cambiaron los datos de la VM, esta conexión ya no sirve.
+        if (conectando !== intento) {
+          c.end();
+          throw new AppError('Cambió la conexión con la VM. Probá de nuevo.', 409);
+        }
+        cliente = c;
+        return c;
+      })
+      .finally(() => {
+        if (conectando === intento) conectando = null;
+      });
+    conectando = intento;
+  }
   return conectando;
 }
 
@@ -177,6 +188,13 @@ async function conSftp(accion) {
 export const subir = (origen, ruta) => conSftp((sftp) => pipeline(origen, sftp.createWriteStream(ruta)));
 export const bajar = (ruta, destino) => conSftp((sftp) => pipeline(sftp.createReadStream(ruta), destino));
 
+/** Comprueba que se pueda entrar con esos datos, sin tocar la conexión en uso. */
+export async function probar(destino, clave) {
+  (await abrir(destino, clave)).end();
+}
+
 export function cerrar() {
   cliente?.end();
+  cliente = null;
+  conectando = null;
 }
