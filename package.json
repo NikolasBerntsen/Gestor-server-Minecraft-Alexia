@@ -1,11 +1,12 @@
 {
   "name": "gestor-minecraft",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "type": "module",
   "description": "Panel local para manejar por SSH los servidores de Minecraft de una VM.",
   "repository": "NikolasBerntsen/Gestor-server-Minecraft-Alexia",
   "novedades": [
+    "Se puede construir y romper en el spawn aunque los comandos estén activados.",
     "JEI recibe las recetas del servidor, en Vanilla y en Java y Bedrock.",
     "Pestaña Comandos: activa los cheats solo para los jugadores que elijas y avisa en el chat.",
     "El mod de skins se instala solo en todos los servidores, también en Vanilla y con Forge.",

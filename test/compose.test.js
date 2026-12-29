@@ -18,6 +18,7 @@ test('el vanilla no lleva Forge', () => {
   const { mc } = armarCompose(SERVIDORES.vanilla, config, true).services;
   assert.equal(mc.environment.TYPE, 'VANILLA');
   assert.equal('FORGE_VERSION' in mc.environment, false);
+  assert.equal(mc.environment.SPAWN_PROTECTION, '0');
 });
 
 test('sin EULA no hay servidor', () => {
