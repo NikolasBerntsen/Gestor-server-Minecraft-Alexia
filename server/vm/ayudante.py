@@ -355,6 +355,86 @@ def comandos_guardar(d):
     return dict(comandos(d), fallaron=fallaron)
 
 
+# ---------------------------------------------------------------- reglas del juego
+
+def rcon_varios(sid, ordenes):
+    r = correr(["docker", "exec", "-i", contenedor(sid), "rcon-cli"], 30, input="\n".join(ordenes) + "\n")
+    return re.sub(r"\x1b\[[0-9;]*m|§.", "", r.stdout)
+
+
+def carpeta_dormir(sid):
+    return os.path.join(carpeta_mundo(sid), "datapacks", "gestor-dormir")
+
+
+def reglas(d):
+    """Todas las reglas que tenga esa versión, con las de los mods, y sus valores."""
+    sid = d["id"]
+    if not corriendo(sid):
+        raise Falla("Prendé el servidor para ver y cambiar las reglas del juego.")
+    nombres = [n for n in re.findall(r"/gamerule ([\w.:/-]+) \[", rcon(sid, "help gamerule").stdout) if not n.startswith("minecraft:")]
+    if not nombres:
+        raise Falla("El servidor todavía no acepta comandos. Esperá a que termine de arrancar.")
+    leidas = re.findall(r"rule (\S+) is currently set to:? (\S+)", rcon_varios(sid, ["gamerule " + n for n in nombres]))
+    return {"reglas": {n.replace("minecraft:", "", 1): v for n, v in leidas},
+            "dormir": leer_json(os.path.join(carpeta_dormir(sid), "gestor.json"))}
+
+
+def porcentaje_dormir(dormir, jugadores):
+    """Minecraft pide `jugadores * porcentaje / 100` redondeado para arriba: este da justo la cantidad buscada."""
+    hacen_falta = max(1, jugadores // 2) if dormir["tipo"] == "mitad" else min(jugadores, dormir["cuantos"])
+    return 100 * hacen_falta // jugadores
+
+
+def paquete_dormir(dormir, regla):
+    """Un paquete de datos que ajusta el porcentaje cuando cambia la cantidad de jugadores en el mundo normal."""
+    puntos = "gestor.dormir"
+    funciones = {
+        "cargar": ["scoreboard objectives add %s dummy" % puntos, "scoreboard players set #antes %s -1" % puntos],
+        "contar": ["execute in minecraft:overworld store result score #ahora %s if entity @a[distance=0..,gamemode=!spectator]" % puntos,
+                   "execute unless score #ahora %s = #antes %s run function gestor:ajustar" % (puntos, puntos)],
+        "ajustar": ["scoreboard players operation #antes %s = #ahora %s" % (puntos, puntos)] + [
+            "execute if score #ahora %s matches %d run gamerule %s %d" % (puntos, n, regla, porcentaje_dormir(dormir, n)) for n in range(1, 100)],
+    }
+    archivos = {
+        "pack.mcmeta": json.dumps({"pack": {"description": "Cuántos tienen que dormir (Gestor de Minecraft)", "pack_format": 15,
+                                            "supported_formats": [15, 9999], "min_format": 15, "max_format": 9999}}),
+        "gestor.json": json.dumps(dormir),
+    }
+    # Hasta la 1.20.6 las carpetas iban en plural.
+    for carpeta in ("function", "functions"):
+        for nombre, lineas in funciones.items():
+            archivos["data/gestor/%s/%s.mcfunction" % (carpeta, nombre)] = "\n".join(lineas) + "\n"
+        for momento, nombre in (("load", "cargar"), ("tick", "contar")):
+            archivos["data/minecraft/tags/%s/%s.json" % (carpeta, momento)] = json.dumps({"values": ["gestor:" + nombre]})
+    return archivos
+
+
+def reglas_guardar(d):
+    sid = d["id"]
+    antes = reglas(d)["reglas"]
+    cambios = {n: v for n, v in d["cambios"].items() if n in antes}
+    dormir = d["dormir"]
+    regla = next((n for n in ("players_sleeping_percentage", "playersSleepingPercentage") if n in antes), None)
+    if dormir and not regla:
+        raise Falla("Esta versión de Minecraft no permite elegir cuántos duermen.")
+    if dormir:
+        habia = os.path.isdir(carpeta_dormir(sid))
+        borrar(carpeta_dormir(sid))
+        if dormir["tipo"] == "porcentaje":
+            cambios[regla] = str(dormir["cuantos"])
+        else:
+            for nombre, texto in paquete_dormir(dormir, regla).items():
+                archivo = os.path.join(carpeta_dormir(sid), *nombre.split("/"))
+                os.makedirs(os.path.dirname(archivo), exist_ok=True)
+                escribir(archivo, texto)
+        if habia or dormir["tipo"] != "porcentaje":
+            rcon(sid, "reload", timeout=60)
+    if cambios:
+        rcon_varios(sid, ["gamerule %s %s" % c for c in cambios.items()])
+    ahora = reglas(d)
+    return dict(ahora, fallaron=[n for n in d["cambios"] if ahora["reglas"].get(n) != d["cambios"][n]])
+
+
 # ---------------------------------------------------------------- mods
 
 def campo(texto, clave):
@@ -1044,7 +1124,7 @@ def subida_borrar(d):
 
 
 ACCIONES = {f.__name__: f for f in (
-    estado, guardar_config, icono, icono_guardar, prender, apagar, comando, comandos, comandos_guardar, mods, mods_activar, mods_borrar, mods_agregar, mods_bajar, mods_empaquetar, jugadores, limpiar,
+    estado, guardar_config, icono, icono_guardar, prender, apagar, comando, comandos, comandos_guardar, reglas, reglas_guardar, mods, mods_activar, mods_borrar, mods_agregar, mods_bajar, mods_empaquetar, jugadores, limpiar,
     pack_analizar, pack_aplicar, backups, backup_crear, backup_ruta, backup_borrar, backup_restaurar,
     mundo_importar, subida_crear, subida_borrar)}
 

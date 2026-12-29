@@ -49,6 +49,10 @@ api.post(`${s}/comando`, json, responder((req) => servidores.enviarComando(req.p
 api.get(`${s}/comandos`, responder((req) => servidores.verComandos(req.params.id)));
 api.put(`${s}/comandos`, json, responder((req) => servidores.guardarComandos(req.params.id, req.body)));
 
+api.get(`${s}/reglas`, responder((req) => servidores.verReglas(req.params.id)));
+api.put(`${s}/reglas`, json, responder((req) => servidores.guardarReglas(req.params.id, req.body)));
+api.put(`${s}/opciones`, json, responder((req) => servidores.guardarOpciones(req.params.id, req.body)));
+
 api.get(`${s}/mods`, responder((req) => contenido.verMods(req.params.id)));
 api.post(`${s}/mods`, json, responder((req) => contenido.agregarMods(req.params.id, req.body.subida)));
 api.get(`${s}/mods/descargar`, descarga((req, res) => contenido.descargarMods(req.params.id, res)));

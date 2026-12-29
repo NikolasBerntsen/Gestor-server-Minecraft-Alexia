@@ -4,6 +4,7 @@ import { enviar, pedir, seguirTarea } from './api.js';
 import { vistaAvanzado } from './avanzado.js';
 import { vistaBackups } from './backups.js';
 import { vistaComandos } from './comandos.js';
+import { vistaReglas } from './reglas.js';
 import { copiable, copiar, mensajeDiscord, mostrarConexion, selectorModo } from './conexion.js';
 import { vistaConsola } from './consola.js';
 import { avisar, boton, h, preguntar, tamano } from './dom.js';
@@ -12,7 +13,7 @@ import { vistaMods } from './mods.js';
 
 const $ = (id) => document.getElementById(id);
 const ESTADOS = { prendido: 'Prendido', arrancando: 'Arrancando', apagado: 'Apagado', fallando: 'No arranca' };
-const VISTAS = { consola: vistaConsola, mods: vistaMods, backups: vistaBackups, ajustes: vistaAjustes, comandos: vistaComandos, avanzado: vistaAvanzado };
+const VISTAS = { consola: vistaConsola, mods: vistaMods, backups: vistaBackups, ajustes: vistaAjustes, reglas: vistaReglas, comandos: vistaComandos, avanzado: vistaAvanzado };
 
 let datos = null;
 let lectura = 0;
@@ -221,7 +222,7 @@ function elegir(id, cual) {
 function abrir() {
   abierta?.cerrar?.();
   const s = servidor();
-  const lista = [['consola', 'Consola'], s.grupo === 'mods' && ['mods', 'Mods'], ['backups', 'Mundo y backups'], ['ajustes', 'Ajustes'], ['comandos', 'Comandos'], ['avanzado', 'Avanzado']].filter(Boolean);
+  const lista = [['consola', 'Consola'], s.grupo === 'mods' && ['mods', 'Mods'], ['backups', 'Mundo y backups'], ['ajustes', 'Ajustes'], ['reglas', 'Reglas'], ['comandos', 'Comandos'], ['avanzado', 'Avanzado']].filter(Boolean);
   $('pestanas').replaceChildren(...lista.map(([id, texto]) => h('button', {
     type: 'button', role: 'tab', 'aria-selected': String(id === pestana), onclick: () => elegir(s.id, id),
   }, texto)));

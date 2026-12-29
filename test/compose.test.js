@@ -19,6 +19,7 @@ test('el vanilla no lleva Forge', () => {
   assert.equal(mc.environment.TYPE, 'VANILLA');
   assert.equal('FORGE_VERSION' in mc.environment, false);
   assert.equal(mc.environment.SPAWN_PROTECTION, '0');
+  assert.equal(mc.environment.ALLOW_FLIGHT, 'true');
 });
 
 test('sin EULA no hay servidor', () => {

@@ -151,6 +151,44 @@ class Prueba(unittest.TestCase):
             guardar(True, ["Ana"])
         self.assertEqual(guardar(False, ["Ana", "Beto"])["nombres"], ["Ana", "Beto"])
 
+    def test_dormir_pide_la_cantidad_justa(self):
+        for n in range(1, 100):
+            for dormir, quiero in (({"tipo": "mitad"}, max(1, n // 2)), ({"tipo": "fija", "cuantos": 3}, min(n, 3))):
+                pide = max(1, -(-n * a.porcentaje_dormir(dormir, n) // 100))
+                self.assertEqual(pide, quiero, (n, dormir))
+
+    def test_reglas_leidas_y_cambiadas(self):
+        self.armar_mundo()
+        valores = {"pvp": "true", "players_sleeping_percentage": "100", "mod:algo": "3"}
+        ordenes = []
+
+        def varios(sid, lista):
+            salida = []
+            for orden in lista:
+                _, nombre, *valor = orden.split()
+                if valor:
+                    ordenes.append(orden)
+                    valores[nombre] = valor[0] if nombre != "mod:algo" else "3"
+                salida.append("> Game rule %s is currently set to %s" % (nombre, valores[nombre]))
+            return "\n".join(salida)
+
+        def rcon(sid, orden, timeout=15):
+            ordenes.append(orden)
+            return types.SimpleNamespace(stdout="".join("/gamerule %s [<value>]" % n for n in ["minecraft:pvp", *valores]))
+
+        for nombre, falso in (("rcon", rcon), ("rcon_varios", varios), ("corriendo", lambda sid: True)):
+            self.addCleanup(setattr, a, nombre, getattr(a, nombre))
+            setattr(a, nombre, falso)
+        r = a.reglas_guardar({"id": "m", "cambios": {"pvp": "false", "mod:algo": "9", "no_existe": "1"}, "dormir": {"tipo": "mitad"}})
+        self.assertEqual((r["reglas"]["pvp"], r["fallaron"], r["dormir"]), ("false", ["mod:algo", "no_existe"], {"tipo": "mitad"}))
+        self.assertIn("reload", ordenes)
+        self.assertNotIn("gamerule no_existe 1", ordenes)
+        r = a.reglas_guardar({"id": "m", "cambios": {}, "dormir": {"tipo": "porcentaje", "cuantos": 40}})
+        self.assertEqual((r["reglas"]["players_sleeping_percentage"], r["dormir"], r["fallaron"]), ("40", None, []))
+        a.corriendo = lambda sid: False
+        with self.assertRaises(a.Falla):
+            a.reglas({"id": "m"})
+
     def test_foto_del_servidor(self):
         self.armar_mundo()
         self.assertEqual(a.icono({"id": "m"}), {"png": None})

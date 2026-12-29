@@ -19,6 +19,12 @@ export const OPCIONES_INICIALES = {
   pvp: true,
   soloLista: false,
   cuentasOriginales: true,
+  vuelo: true,
+  forzarModo: false,
+  proteccion: 0,
+  inactividad: 0,
+  simulacion: 10,
+  alcance: 100,
 };
 
 function entero(valor, min, max, nombre) {
@@ -48,6 +54,12 @@ export function validarOpciones(o) {
     pvp: Boolean(o.pvp),
     soloLista: Boolean(o.soloLista),
     cuentasOriginales: Boolean(o.cuentasOriginales),
+    vuelo: Boolean(o.vuelo),
+    forzarModo: Boolean(o.forzarModo),
+    proteccion: entero(o.proteccion, 0, 100, 'La protección del spawn'),
+    inactividad: entero(o.inactividad, 0, 1440, 'La espera por inactividad'),
+    simulacion: entero(o.simulacion, 3, 32, 'La distancia de simulación'),
+    alcance: entero(o.alcance, 10, 500, 'La distancia a la que se ven las criaturas'),
   };
 }
 
@@ -74,7 +86,7 @@ export function armarCompose(servidor, config, eula) {
     EULA: 'TRUE',
     TYPE: fabric ? 'FABRIC' : servidor.tipo.toUpperCase(),
     VERSION: config.minecraft,
-    ...(servidor.tipo === 'forge' && { FORGE_VERSION: config.forge, ALLOW_FLIGHT: 'true' }),
+    ...(servidor.tipo === 'forge' && { FORGE_VERSION: config.forge }),
     ...(proyectos.length && { MODRINTH_PROJECTS: proyectos.join(','), MODRINTH_PROJECTS_DEFAULT_VERSION_TYPE: 'beta' }),
     ...(config.crossplay && { ENFORCE_SECURE_PROFILE: 'false' }),
     MEMORY: `${config.memoria}G`,
@@ -92,7 +104,12 @@ export function armarCompose(servidor, config, eula) {
     // Alcanza para los comandos del juego, pero no para apagar, expulsar ni darle permiso a otro.
     OP_PERMISSION_LEVEL: '2',
     // Con algún operador, Minecraft no deja construir cerca del spawn a los demás.
-    SPAWN_PROTECTION: '0',
+    SPAWN_PROTECTION: String(o.proteccion),
+    ALLOW_FLIGHT: String(o.vuelo),
+    FORCE_GAMEMODE: String(o.forzarModo),
+    PLAYER_IDLE_TIMEOUT: String(o.inactividad),
+    SIMULATION_DISTANCE: String(o.simulacion),
+    ENTITY_BROADCAST_RANGE_PERCENTAGE: String(o.alcance),
     ENABLE_WHITELIST: String(o.soloLista),
     ENFORCE_WHITELIST: String(o.soloLista),
   };
