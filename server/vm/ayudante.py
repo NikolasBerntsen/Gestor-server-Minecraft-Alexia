@@ -288,6 +288,10 @@ def prender(d):
     if config.get("consolas"):
         avance("Preparando la entrada para consolas")
         preparar_consolas()
+    limpieza = opciones_paquete(d["id"], "gestor-limpieza")
+    if limpieza:
+        # El comando que muestran los avisos depende de si está el mod.
+        poner_limpieza(d["id"], limpieza["horas"], bool(config.get("comandosMod")) or (config.get("comandosPropio") and tiene_melius(d["id"])))
     avance("Prendiendo")
     compose(d["id"], "up", "-d", "--force-recreate")
     return True
@@ -362,8 +366,33 @@ def rcon_varios(sid, ordenes):
     return re.sub(r"\x1b\[[0-9;]*m|§.", "", r.stdout)
 
 
-def carpeta_dormir(sid):
-    return os.path.join(carpeta_mundo(sid), "datapacks", "gestor-dormir")
+def carpeta_paquete(sid, nombre):
+    return os.path.join(carpeta_mundo(sid), "datapacks", nombre)
+
+
+def escribir_paquete(sid, nombre, espacio, opciones, funciones, momentos, detalle):
+    """Un paquete de datos en el mundo. `momentos` dice qué función corre al cargar ("load") o en cada paso ("tick")."""
+    archivos = {
+        "pack.mcmeta": json.dumps({"pack": {"description": detalle + " (Gestor de Minecraft)", "pack_format": 15,
+                                            "supported_formats": [15, 9999], "min_format": 15, "max_format": 9999}}),
+        "gestor.json": json.dumps(opciones),
+    }
+    # Hasta la 1.20.6 las carpetas iban en plural.
+    for carpeta in ("function", "functions"):
+        for funcion, lineas in funciones.items():
+            archivos["data/%s/%s/%s.mcfunction" % (espacio, carpeta, funcion)] = "\n".join(lineas) + "\n"
+        for momento, funcion in momentos.items():
+            archivos["data/minecraft/tags/%s/%s.json" % (carpeta, momento)] = json.dumps({"values": ["%s:%s" % (espacio, funcion)]})
+    base = carpeta_paquete(sid, nombre)
+    borrar(base)
+    for ubicacion, texto in archivos.items():
+        archivo = os.path.join(base, *ubicacion.split("/"))
+        os.makedirs(os.path.dirname(archivo), exist_ok=True)
+        escribir(archivo, texto)
+
+
+def opciones_paquete(sid, nombre):
+    return leer_json(os.path.join(carpeta_paquete(sid, nombre), "gestor.json"))
 
 
 def reglas(d):
@@ -376,7 +405,7 @@ def reglas(d):
         raise Falla("El servidor todavía no acepta comandos. Esperá a que termine de arrancar.")
     leidas = re.findall(r"rule (\S+) is currently set to:? (\S+)", rcon_varios(sid, ["gamerule " + n for n in nombres]))
     return {"reglas": {n.replace("minecraft:", "", 1): v for n, v in leidas},
-            "dormir": leer_json(os.path.join(carpeta_dormir(sid), "gestor.json"))}
+            "dormir": opciones_paquete(sid, "gestor-dormir"), "limpieza": opciones_paquete(sid, "gestor-limpieza")}
 
 
 def porcentaje_dormir(dormir, jugadores):
@@ -385,50 +414,102 @@ def porcentaje_dormir(dormir, jugadores):
     return 100 * hacen_falta // jugadores
 
 
-def paquete_dormir(dormir, regla):
-    """Un paquete de datos que ajusta el porcentaje cuando cambia la cantidad de jugadores en el mundo normal."""
+def poner_dormir(sid, dormir, regla):
+    """Ajusta el porcentaje cuando cambia la cantidad de jugadores en el mundo normal."""
     puntos = "gestor.dormir"
-    funciones = {
+    escribir_paquete(sid, "gestor-dormir", "gestor", dormir, {
         "cargar": ["scoreboard objectives add %s dummy" % puntos, "scoreboard players set #antes %s -1" % puntos],
         "contar": ["execute in minecraft:overworld store result score #ahora %s if entity @a[distance=0..,gamemode=!spectator]" % puntos,
                    "execute unless score #ahora %s = #antes %s run function gestor:ajustar" % (puntos, puntos)],
         "ajustar": ["scoreboard players operation #antes %s = #ahora %s" % (puntos, puntos)] + [
             "execute if score #ahora %s matches %d run gamerule %s %d" % (puntos, n, regla, porcentaje_dormir(dormir, n)) for n in range(1, 100)],
-    }
-    archivos = {
-        "pack.mcmeta": json.dumps({"pack": {"description": "Cuántos tienen que dormir (Gestor de Minecraft)", "pack_format": 15,
-                                            "supported_formats": [15, 9999], "min_format": 15, "max_format": 9999}}),
-        "gestor.json": json.dumps(dormir),
-    }
-    # Hasta la 1.20.6 las carpetas iban en plural.
-    for carpeta in ("function", "functions"):
-        for nombre, lineas in funciones.items():
-            archivos["data/gestor/%s/%s.mcfunction" % (carpeta, nombre)] = "\n".join(lineas) + "\n"
-        for momento, nombre in (("load", "cargar"), ("tick", "contar")):
-            archivos["data/minecraft/tags/%s/%s.json" % (carpeta, momento)] = json.dumps({"values": ["gestor:" + nombre]})
-    return archivos
+    }, {"load": "cargar", "tick": "contar"}, "Cuántos tienen que dormir")
+
+
+AVISOS_LIMPIEZA = {300: "5 minutos", 180: "3 minutos", 120: "2 minutos", 60: "1 minuto", 30: "30 segundos", 10: "10 segundos"}
+
+
+def poner_limpieza(sid, horas, con_mod):
+    """Borra los ítems del piso cada tantas horas de servidor prendido. Los jugadores lo pueden posponer o adelantar."""
+    puntos, cada = "gestor.limpieza", horas * 3600
+    comando = "/posponer" if con_mod else "/trigger posponer"
+
+    def decir(quien, *partes):
+        return "tellraw %s %s" % (quien, json.dumps(["", *partes], ensure_ascii=False))
+
+    def aviso(tiempo):
+        # Hasta la 1.21.4 los nombres eran otros: cada versión ignora los que no conoce.
+        boton = {"text": "[Posponer 5 minutos]", "color": "green",
+                 "click_event": {"action": "run_command", "command": "/trigger posponer"},
+                 "clickEvent": {"action": "run_command", "value": "/trigger posponer"}}
+        return decir("@a", {"text": "Los ítems del piso se borran en %s. " % tiempo, "color": "gold"}, boton,
+                     {"text": " o escribí " + comando, "color": "gray"})
+
+    si = "execute if score #falta %s matches " % puntos
+    escribir_paquete(sid, "gestor-limpieza", "limpieza", {"activo": True, "horas": horas}, {
+        "cargar": ["scoreboard objectives add %s dummy" % puntos, "scoreboard objectives add posponer trigger", "scoreboard objectives add limpiar trigger",
+                   "execute unless score #cada %s matches %d run scoreboard players set #falta %s %d" % (puntos, cada, puntos, cada),
+                   "scoreboard players set #cada %s %d" % (puntos, cada), "schedule function limpieza:segundo 1s replace"],
+        "segundo": ["schedule function limpieza:segundo 1s replace", "scoreboard players enable @a posponer", "scoreboard players enable @a limpiar",
+                    "scoreboard players remove #falta %s 1" % puntos,
+                    "execute as @a[scores={posponer=1..}] run function limpieza:posponer", "execute as @a[scores={limpiar=1..}] run function limpieza:limpiar"]
+        + [si + "%d run %s" % (s, aviso(t)) for s, t in AVISOS_LIMPIEZA.items()] + [si + "..0 run function limpieza:borrar"],
+        "posponer": ["scoreboard players set @s posponer 0",
+                     si + "301.. run " + decir("@s", {"text": "Todavía falta más de 5 minutos para la limpieza.", "color": "gray"}),
+                     si + "..300 run function limpieza:sumar"],
+        "sumar": ["scoreboard players add #falta %s 300" % puntos,
+                  decir("@a", {"selector": "@s", "color": "green"}, {"text": " pospuso la limpieza 5 minutos.", "color": "gold"})],
+        "limpiar": ["scoreboard players set @s limpiar 0",
+                    si + "16.. run " + decir("@a", {"selector": "@s", "color": "green"}, {"text": " pidió limpiar el piso.", "color": "gold"}),
+                    si + "16.. run function limpieza:adelantar"],
+        "adelantar": ["scoreboard players set #falta %s 15" % puntos, aviso("15 segundos")],
+        "borrar": ["scoreboard players set #borrados %s 0" % puntos, "execute store result score #borrados %s run kill @e[type=minecraft:item]" % puntos,
+                   decir("@a", {"text": "Se borraron los ítems del piso: ", "color": "gold"}, {"score": {"name": "#borrados", "objective": puntos}, "color": "green"}),
+                   "scoreboard players set #falta %s %d" % (puntos, cada)],
+    }, {"load": "cargar"}, "Limpieza de los ítems del piso")
+    for nombre in ("posponer", "limpiar"):
+        archivo = ruta(sid, "data", "config", "melius-commands", "commands", nombre + ".json")
+        os.makedirs(os.path.dirname(archivo), exist_ok=True)
+        escribir(archivo, json.dumps({"id": nombre, "executes": [{"command": "trigger " + nombre, "silent": True, "as_console": False}]}))
+
+
+def sacar_limpieza(sid):
+    borrar(carpeta_paquete(sid, "gestor-limpieza"))
+    for nombre in ("posponer", "limpiar"):
+        borrar(ruta(sid, "data", "config", "melius-commands", "commands", nombre + ".json"))
+    rcon_varios(sid, ["schedule clear limpieza:segundo"] + ["scoreboard objectives remove " + o for o in ("posponer", "limpiar", "gestor.limpieza")])
+
+
+def tiene_melius(sid):
+    carpeta = ruta(sid, "data", "mods")
+    return os.path.isdir(carpeta) and any(n.lower().startswith("melius-commands") and n.endswith(".jar") for n in os.listdir(carpeta))
 
 
 def reglas_guardar(d):
     sid = d["id"]
     antes = reglas(d)["reglas"]
     cambios = {n: v for n, v in d["cambios"].items() if n in antes}
-    dormir = d["dormir"]
+    dormir, limpieza = d["dormir"], d.get("limpieza")
+    recargar = False
     regla = next((n for n in ("players_sleeping_percentage", "playersSleepingPercentage") if n in antes), None)
     if dormir and not regla:
         raise Falla("Esta versión de Minecraft no permite elegir cuántos duermen.")
     if dormir:
-        habia = os.path.isdir(carpeta_dormir(sid))
-        borrar(carpeta_dormir(sid))
         if dormir["tipo"] == "porcentaje":
             cambios[regla] = str(dormir["cuantos"])
+            recargar = os.path.isdir(carpeta_paquete(sid, "gestor-dormir"))
+            borrar(carpeta_paquete(sid, "gestor-dormir"))
         else:
-            for nombre, texto in paquete_dormir(dormir, regla).items():
-                archivo = os.path.join(carpeta_dormir(sid), *nombre.split("/"))
-                os.makedirs(os.path.dirname(archivo), exist_ok=True)
-                escribir(archivo, texto)
-        if habia or dormir["tipo"] != "porcentaje":
-            rcon(sid, "reload", timeout=60)
+            poner_dormir(sid, dormir, regla)
+            recargar = True
+    if limpieza and limpieza["activo"]:
+        poner_limpieza(sid, limpieza["horas"], tiene_melius(sid))
+        recargar = True
+    elif limpieza and opciones_paquete(sid, "gestor-limpieza"):
+        sacar_limpieza(sid)
+        recargar = True
+    if recargar:
+        rcon(sid, "reload", timeout=60)
     if cambios:
         rcon_varios(sid, ["gamerule %s %s" % c for c in cambios.items()])
     ahora = reglas(d)
@@ -1019,7 +1100,7 @@ DE_JUGADORES = ["playerdata", "stats", "advancements", "players/data", "players/
 DIMENSIONES = {"nether": ["DIM-1", "dimensions/minecraft/the_nether"], "end": ["DIM1", "dimensions/minecraft/the_end"]}
 INSTALACION = re.compile(r"^(libraries|versions|\.fabric|\.(forge|fabric)-manifest\.json|\.install-.+|"
                          r"(minecraft_server|fabric-server|forge-).*\.jar)$")
-CONFIG_PROPIA = {"Geyser-Fabric", "floodgate"}
+CONFIG_PROPIA = {"Geyser-Fabric", "floodgate", "melius-commands"}
 
 
 def borrar(r):

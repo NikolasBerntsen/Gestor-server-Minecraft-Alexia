@@ -185,6 +185,16 @@ class Prueba(unittest.TestCase):
         self.assertNotIn("gamerule no_existe 1", ordenes)
         r = a.reglas_guardar({"id": "m", "cambios": {}, "dormir": {"tipo": "porcentaje", "cuantos": 40}})
         self.assertEqual((r["reglas"]["players_sleeping_percentage"], r["dormir"], r["fallaron"]), ("40", None, []))
+        limpiar = lambda **k: a.reglas_guardar({"id": "m", "cambios": {}, "dormir": None, "limpieza": k})["limpieza"]
+        a.rcon_varios = lambda sid, lista: varios(sid, [o for o in lista if o.startswith("gamerule")])
+        self.assertEqual(limpiar(activo=True, horas=12), {"activo": True, "horas": 12})
+        with open(os.path.join(a.carpeta_paquete("m", "gestor-limpieza"), "data", "limpieza", "function", "segundo.mcfunction"), encoding="utf-8") as f:
+            segundo = f.read()
+        self.assertEqual(segundo.count("se borran en"), 6)
+        self.assertIn("escribí /trigger posponer", segundo)
+        self.assertEqual(a.leer_json(a.ruta("m", "data", "config", "melius-commands", "commands", "limpiar.json"))["id"], "limpiar")
+        self.assertIsNone(limpiar(activo=False, horas=12))
+        self.assertFalse(os.path.exists(a.ruta("m", "data", "config", "melius-commands", "commands", "limpiar.json")))
         a.corriendo = lambda sid: False
         with self.assertRaises(a.Falla):
             a.reglas({"id": "m"})

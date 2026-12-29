@@ -1,4 +1,4 @@
-import { pedir } from './api.js';
+import { enviar, pedir } from './api.js';
 import { avisar, h } from './dom.js';
 
 // [nombre desde la 1.21.11, nombre anterior, texto, ayuda]. Con "!" la regla vieja decía lo contrario.
@@ -147,6 +147,34 @@ export function vistaReglas(s, { prendido, refrescar }) {
     h('div', {}, h('button', { className: 'boton principal' }, 'Aplicar')));
   }
 
+  function limpieza() {
+    const actual = datos.limpieza;
+    const activo = h('input', { type: 'checkbox', checked: Boolean(actual) });
+    const horas = numero(actual?.horas ?? 12, 1, 168);
+    const ahora = h('button', {
+      type: 'button', className: 'boton', onclick: async () => {
+        try {
+          await enviar(`/servidores/${s.id}/comando`, { comando: 'function limpieza:adelantar' });
+          avisar('Avisado en el chat: se borran en 15 segundos.');
+        } catch (err) {
+          avisar(err.message, true);
+        }
+      },
+    }, 'Limpiar ahora');
+    return h('form', {
+      className: 'grupo',
+      onsubmit: (e) => {
+        e.preventDefault();
+        guardar({ limpieza: { activo: activo.checked, horas: Number(horas.value) } }, activo.checked ? 'Limpieza activada.' : 'Limpieza desactivada.');
+      },
+    },
+    h('h2', {}, 'Ítems del piso'),
+    tilde(activo, 'Borrarlos cada tantas horas', 'Avisa en el chat 5, 3, 2 y 1 minutos antes, y a los 30 y 10 segundos.'),
+    h('div', { className: 'campos' }, campo('Horas', horas, 'De servidor prendido. Los jugadores usan /posponer para sumar 5 minutos y /limpiar para borrarlos en 15 segundos.')),
+    s.tipo === 'forge' && h('p', { className: 'suave chico' }, 'En este servidor se escriben /trigger posponer y /trigger limpiar.'),
+    h('div', { className: 'fila' }, h('button', { className: 'boton principal' }, 'Aplicar'), actual && ahora));
+  }
+
   function dibujar() {
     if (!datos) return;
     const usadas = new Set(DORMIR);
@@ -165,7 +193,7 @@ export function vistaReglas(s, { prendido, refrescar }) {
       return control(nombre, texto, ayuda, alReves && nombre === anterior);
     }).filter(Boolean)));
     const otras = Object.keys(datos.reglas).filter((n) => !usadas.has(n)).sort();
-    reglas.replaceChildren(...[dormir(), ...conocidos, grupo('De los mods', otras.map((n) => control(n, n, '', false)))].filter(Boolean));
+    reglas.replaceChildren(...[dormir(), limpieza(), ...conocidos, grupo('De los mods', otras.map((n) => control(n, n, '', false)))].filter(Boolean));
   }
 
   async function cargar() {

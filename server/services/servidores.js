@@ -3,7 +3,7 @@ import { CONFIG, PUERTOS, SERVIDORES } from '../config.js';
 import { AppError } from '../errores.js';
 import { exclusiva, lanzar, tareaDe } from '../tareas.js';
 import { armarCompose, OPCIONES_INICIALES, validarMemoria, validarOpciones } from './compose.js';
-import { modsRecetas, versionSkins } from './modrinth.js';
+import { modComandos, modsRecetas, versionSkins } from './modrinth.js';
 import { comparar, resolver } from './versiones.js';
 
 const MINUTOS = 60 * 1000;
@@ -70,24 +70,27 @@ async function buscarAgregados(id, minecraft, actual) {
   const aMano = (ids, nuestros) => puestos.some((m) => ids.includes(m.id) && !nuestros.includes(m.archivo));
   const skinsPropio = aMano(['skinrestorer', 'skinsrestorer'], [actual?.skinsArchivo]);
   const recetasPropio = tipo === 'forge' || aMano(['jei', 'mezz_config'], actual?.recetas?.archivos ?? []);
+  const comandosPropio = tipo === 'forge' || aMano(['melius-commands'], actual?.comandosMod?.archivos ?? []);
   const sinSkins = { skinsMod: null, skinsArchivo: null };
   // Sin respuesta de Modrinth el servidor funciona igual, y se vuelve a buscar al prenderlo.
-  const [skins, recetas] = await Promise.all([
+  const [skins, recetas, comandosMod] = await Promise.all([
     skinsPropio ? sinSkins : versionSkins(minecraft, tipo === 'forge' ? 'forge' : 'fabric').catch(() => sinSkins),
     recetasPropio ? null : modsRecetas(minecraft).catch(() => null),
+    comandosPropio ? null : modComandos(minecraft).catch(() => null),
   ]);
-  return { ...skins, skinsPropio, recetas, recetasPropio };
+  return { ...skins, skinsPropio, recetas, recetasPropio, comandosMod, comandosPropio };
 }
 
 /** Antes de prender, suma los mods del gestor que falten y aplica lo que haya cambiado en el gestor. */
 async function ponerAlDia(id) {
   const { config } = (await leerDeNuevo()).servidores.find((s) => s.id === id);
   if (!config) return;
-  const completo = buscar(id).tipo === 'vanilla' && config.skinsMod && config.recetas;
+  const completo = buscar(id).tipo === 'vanilla' && config.skinsMod && config.recetas && config.comandosMod;
   const nuevo = completo ? {} : await buscarAgregados(id, config.minecraft, config);
   // Lo que ya funciona no se cambia de versión solo.
   if (config.skinsMod && !nuevo.skinsPropio) Object.assign(nuevo, { skinsMod: config.skinsMod, skinsArchivo: config.skinsArchivo });
   if (config.recetas && !nuevo.recetasPropio) nuevo.recetas = config.recetas;
+  if (config.comandosMod && !nuevo.comandosPropio) nuevo.comandosMod = config.comandosMod;
   await escribirConfig(id, { ...config, ...nuevo, opciones: { ...OPCIONES_INICIALES, ...config.opciones } });
 }
 
@@ -208,8 +211,8 @@ export function verReglas(id) {
   return vm('reglas', { id });
 }
 
-/** Cambia reglas del juego con el servidor prendido. `dormir` dice cuántos tienen que estar en la cama. */
-export function guardarReglas(id, { cambios = {}, dormir = null }) {
+/** Cambia reglas con el servidor prendido. `dormir`: cuántos van a la cama. `limpieza`: cada cuánto se borran los ítems del piso. */
+export function guardarReglas(id, { cambios = {}, dormir = null, limpieza = null }) {
   buscar(id);
   const pares = Object.entries(cambios);
   if (pares.length > 200 || pares.some(([n, v]) => !/^[\w.:/-]{1,100}$/.test(n) || !/^(true|false|-?\d{1,10})$/.test(v))) {
@@ -218,7 +221,10 @@ export function guardarReglas(id, { cambios = {}, dormir = null }) {
   if (dormir && !(['mitad', 'fija', 'porcentaje'].includes(dormir.tipo) && (dormir.tipo === 'mitad' || (Number.isInteger(dormir.cuantos) && dormir.cuantos >= 1 && dormir.cuantos <= 100)))) {
     throw new AppError('Elegí cuántos tienen que dormir, entre 1 y 100.');
   }
-  return exclusiva(id, 'Cambiando las reglas', () => vm('reglas_guardar', { id, cambios, dormir }, { timeout: 3 * MINUTOS }));
+  if (limpieza && limpieza.activo && !(Number.isInteger(limpieza.horas) && limpieza.horas >= 1 && limpieza.horas <= 168)) {
+    throw new AppError('Elegí cada cuántas horas se limpia, entre 1 y 168.');
+  }
+  return exclusiva(id, 'Cambiando las reglas', () => vm('reglas_guardar', { id, cambios, dormir, limpieza }, { timeout: 3 * MINUTOS }));
 }
 
 /** Cambia solo las opciones recibidas, sin tocar la versión ni los mods. */

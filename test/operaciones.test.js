@@ -10,7 +10,7 @@ function servicios() {
   const contexto = vm.createContext({
     ...tareas, AppError, comparar, CONFIG: { ssh: {} }, PUERTOS: {}, OPCIONES_INICIALES: {},
     SERVIDORES: { modeado: { tipo: 'forge' }, vanilla: { tipo: 'vanilla' } },
-    versionSkins: async () => ({ skinsMod: null, skinsArchivo: null }), modsRecetas: async () => null,
+    versionSkins: async () => ({ skinsMod: null, skinsArchivo: null }), modsRecetas: async () => null, modComandos: async () => null,
     resolver: async () => ({ java: 17 }), validarMemoria: Number, validarOpciones: (o) => o,
     vm: async (accion) => {
       if (accion === 'estado') return { servidores: [
@@ -163,7 +163,8 @@ test('las reglas solo aceptan nombres y valores de Minecraft', async () => {
   for (const pedido of [
     { cambios: { 'pvp\nstop': 'true' } }, { cambios: { pvp: 'true\nstop' } }, { cambios: { pvp: true, x: 'no' } },
     { dormir: { tipo: 'otro' } }, { dormir: { tipo: 'fija', cuantos: 0 } }, { dormir: { tipo: 'porcentaje', cuantos: 101 } },
-  ]) assert.throws(() => api.guardarReglas('vanilla', pedido), /válida|entre 1 y 100/);
+    { limpieza: { activo: true, horas: 0 } }, { limpieza: { activo: true, horas: '1' } },
+  ]) assert.throws(() => api.guardarReglas('vanilla', pedido), /válida|entre 1 y 1/);
   await api.guardarReglas('vanilla', { cambios: { 'mod:regla': '-1' }, dormir: { tipo: 'mitad' } });
   assert.equal(JSON.stringify(recibidos), JSON.stringify([['reglas_guardar', { 'mod:regla': '-1' }, { tipo: 'mitad' }]]));
 });
