@@ -30,3 +30,11 @@ servidor prendido, con avisos en el chat a los 5, 3, 2 y 1 minutos y a los 30 y 
   [Melius Commands](https://modrinth.com/mod/melius-commands), que el gestor instala al prender y los jugadores no necesitan.
 - Con Forge, o hasta reiniciar, se escriben `/trigger posponer` y `/trigger limpiar`. En Java también se puede tocar el botón del aviso.
 - La cuenta sigue donde estaba después de un reinicio.
+
+## Reinicios automáticos
+
+El servidor se reinicia todos los días a las horas elegidas, en hora de Argentina. Lo hace la VM con una tarea de `cron`,
+así que funciona con el gestor cerrado. Avisa en el chat 5 minutos, 1 minuto, 30 y 10 segundos antes.
+
+- Si el servidor está apagado, no lo prende. Si hay un backup u otra tarea del gestor en curso, espera hasta media hora.
+- El resultado del último queda en `.gestor/reinicio-<servidor>.log`, en la carpeta de la VM.

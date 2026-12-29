@@ -1,11 +1,12 @@
 {
   "name": "gestor-minecraft",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
   "description": "Panel local para manejar por SSH los servidores de Minecraft de una VM.",
   "repository": "NikolasBerntsen/Gestor-server-Minecraft-Alexia",
   "novedades": [
+    "Reinicios automáticos a las horas que elijas, con aviso en el chat.",
     "Limpieza de los ítems del piso cada tantas horas, con avisos, /posponer y /limpiar.",
     "Pestaña Reglas: todas las reglas del juego, y cuántos tienen que dormir para que se haga de día.",
     "El servidor ya no expulsa a los que parecen estar volando.",

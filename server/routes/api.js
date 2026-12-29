@@ -51,6 +51,8 @@ api.put(`${s}/comandos`, json, responder((req) => servidores.guardarComandos(req
 
 api.get(`${s}/reglas`, responder((req) => servidores.verReglas(req.params.id)));
 api.put(`${s}/reglas`, json, responder((req) => servidores.guardarReglas(req.params.id, req.body)));
+api.get(`${s}/reinicios`, responder((req) => servidores.verReinicios(req.params.id)));
+api.put(`${s}/reinicios`, json, responder((req) => servidores.guardarReinicios(req.params.id, req.body)));
 api.put(`${s}/opciones`, json, responder((req) => servidores.guardarOpciones(req.params.id, req.body)));
 
 api.get(`${s}/mods`, responder((req) => contenido.verMods(req.params.id)));

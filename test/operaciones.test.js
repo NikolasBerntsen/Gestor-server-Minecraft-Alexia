@@ -182,3 +182,14 @@ test('las opciones de Reglas y las de Ajustes no se pisan', async () => {
   const config = await api.armarConfig('vanilla', { minecraft: '26.4.1', opciones: { motd: 'Chau' } }, { opciones: { vuelo: false } });
   assert.deepEqual([config.opciones.motd, config.opciones.vuelo], ['Chau', false]);
 });
+
+test('los reinicios aceptan solo horas válidas, ordenadas y sin repetir', async () => {
+  const api = servicios();
+  const recibidas = [];
+  api.vm = async (accion, datos) => recibidas.push(datos.horas);
+  for (const horas of [['24:00'], ['6:00'], ['06:00\n* * * * * x'], 'x', Array(7).fill('06:00')]) {
+    assert.throws(() => api.guardarReinicios('vanilla', { horas }), /horarios válidos/);
+  }
+  await api.guardarReinicios('vanilla', { horas: ['18:00', '06:00', '18:00'] });
+  assert.equal(JSON.stringify(recibidas), '[["06:00","18:00"]]');
+});

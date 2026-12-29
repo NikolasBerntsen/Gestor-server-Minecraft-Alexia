@@ -4,6 +4,7 @@ Uso: ayudante.py CARPETA ACCION DATOS_EN_BASE64
 Escribe líneas "@P {avance}", "@R {resultado}" o "@E mensaje".
 """
 import base64
+import calendar
 import concurrent.futures
 import gzip
 import hashlib
@@ -11,6 +12,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -292,6 +294,8 @@ def prender(d):
     if limpieza:
         # El comando que muestran los avisos depende de si está el mod.
         poner_limpieza(d["id"], limpieza["horas"], bool(config.get("comandosMod")) or (config.get("comandosPropio") and tiene_melius(d["id"])))
+    if os.path.isfile(ruta(d["id"], "reinicios.json")):
+        copiar_programado()
     avance("Prendiendo")
     compose(d["id"], "up", "-d", "--force-recreate")
     return True
@@ -514,6 +518,83 @@ def reglas_guardar(d):
         rcon_varios(sid, ["gamerule %s %s" % c for c in cambios.items()])
     ahora = reglas(d)
     return dict(ahora, fallaron=[n for n in d["cambios"] if ahora["reglas"].get(n) != d["cambios"][n]])
+
+
+# ---------------------------------------------------------------- reinicios programados
+
+ANTES_DE_REINICIAR = ((300, "5 minutos"), (60, "1 minuto"), (30, "30 segundos"), (10, "10 segundos"))
+LARGAS = "backup_crear|backup_restaurar|mundo_importar|pack_aplicar|mods_agregar|mods_bajar|limpiar|prender|apagar|reglas_guardar"
+
+
+def copiar_programado():
+    """La tarea usa su propia copia del ayudante: el nombre de las otras cambia con cada versión del gestor."""
+    copia = ruta(".gestor", "programado.py")
+    if os.path.realpath(__file__) == copia:
+        return
+    with open(__file__, encoding="utf-8") as f:
+        codigo = f.read()
+    os.makedirs(os.path.dirname(copia), exist_ok=True)
+    escribir(copia, codigo)
+
+
+def en_el_sistema(hora):
+    """De una hora de Argentina (UTC-3 todo el año) al minuto y la hora de la VM en que empiezan los avisos."""
+    h, m = map(int, hora.split(":"))
+    t = time.localtime(calendar.timegm((2026, 1, 2, h, m, 0)) + 3 * 3600 - ANTES_DE_REINICIAR[0][0])
+    return "%d %d" % (t.tm_min, t.tm_hour)
+
+
+def programar(sid, horas):
+    marca = "# gestor-minecraft " + ruta(sid)
+    lineas = [l for l in correr(["crontab", "-l"]).stdout.splitlines() if not l.endswith(marca)]
+    datos = base64.b64encode(json.dumps({"id": sid}).encode()).decode()
+    orden = "PYTHONUTF8=1 python3 %s %s reinicio_programado %s > %s 2>&1" % (
+        shlex.quote(ruta(".gestor", "programado.py")), shlex.quote(RAIZ), datos, shlex.quote(ruta(".gestor", "reinicio-%s.log" % sid)))
+    lineas += ["%s * * * %s %s" % (en_el_sistema(h), orden, marca) for h in horas]
+    r = correr(["crontab", "-"], input="".join(l + "\n" for l in lineas))
+    if r.returncode != 0:
+        raise Falla("La VM no aceptó la tarea programada.")
+
+
+def reinicios(d):
+    return {"horas": leer_json(ruta(d["id"], "reinicios.json"), [])}
+
+
+def reinicios_guardar(d):
+    sid = d["id"]
+    if not os.path.isfile(ruta(sid, "compose.json")):
+        raise Falla("Primero elegí la versión en Ajustes.")
+    copiar_programado()
+    programar(sid, d["horas"])
+    escribir(ruta(sid, "reinicios.json"), json.dumps(d["horas"]))
+    return reinicios(d)
+
+
+def esperar_tareas():
+    """Un reinicio en medio de un backup o de una instalación los rompería. Espera hasta media hora."""
+    for _ in range(180):
+        if correr(["pgrep", "-f", r"ayudante-[0-9a-f]+\.py \S+ (%s) " % LARGAS]).returncode != 0:
+            return
+        time.sleep(10)
+    raise Falla("El gestor está haciendo otra tarea: esta vez no se reinicia.")
+
+
+def reinicio_programado(d):
+    sid = d["id"]
+    if not corriendo(sid):
+        return "El servidor está apagado."
+    esperar_tareas()
+    fin = time.time() + ANTES_DE_REINICIAR[0][0]
+    for falta, texto in ANTES_DE_REINICIAR:
+        time.sleep(max(0, fin - falta - time.time()))
+        rcon(sid, "tellraw @a " + json.dumps({"text": "El servidor se reinicia en %s." % texto, "color": "gold"}))
+    time.sleep(max(0, fin - time.time()))
+    esperar_tareas()
+    # Pudieron apagarlo durante los avisos.
+    if not corriendo(sid):
+        return "El servidor está apagado."
+    prender({"id": sid})
+    return "Reiniciado."
 
 
 # ---------------------------------------------------------------- mods
@@ -1181,6 +1262,8 @@ def limpiar(d):
     elif que == "todo":
         if os.path.isfile(ruta(sid, "compose.json")):
             compose(sid, "down", timeout=180)
+        if os.path.isfile(ruta(sid, "reinicios.json")):
+            programar(sid, [])
         borrar(ruta(sid))
     else:
         raise Falla("No sé qué borrar.")
@@ -1205,7 +1288,7 @@ def subida_borrar(d):
 
 
 ACCIONES = {f.__name__: f for f in (
-    estado, guardar_config, icono, icono_guardar, prender, apagar, comando, comandos, comandos_guardar, reglas, reglas_guardar, mods, mods_activar, mods_borrar, mods_agregar, mods_bajar, mods_empaquetar, jugadores, limpiar,
+    estado, guardar_config, icono, icono_guardar, prender, apagar, comando, comandos, comandos_guardar, reglas, reglas_guardar, reinicios, reinicios_guardar, reinicio_programado, mods, mods_activar, mods_borrar, mods_agregar, mods_bajar, mods_empaquetar, jugadores, limpiar,
     pack_analizar, pack_aplicar, backups, backup_crear, backup_ruta, backup_borrar, backup_restaurar,
     mundo_importar, subida_crear, subida_borrar)}
 
