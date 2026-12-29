@@ -14,3 +14,19 @@ de jugadores. Funciona con el gestor cerrado y se conserva en un mundo nuevo.
 
 - Se cuentan los jugadores del mundo normal, sin los del Nether, el End ni los espectadores. Así lo hace Minecraft.
 - Al pasar Con mods a la 1.21.11 o posterior hay que volver a tocar **Aplicar**: la regla cambió de nombre.
+
+## Ítems del piso
+
+Minecraft borra los ítems a los 5 minutos, pero solo cerca de los jugadores: los que quedan más lejos que la distancia de
+simulación no se borran y cargan al servidor. El paquete de datos `gestor-limpieza` los borra todos cada tantas horas de
+servidor prendido, con avisos en el chat a los 5, 3, 2 y 1 minutos y a los 30 y 10 segundos.
+
+| Comando | Qué hace |
+|---|---|
+| `/posponer` | Suma 5 minutos. Sirve cuando ya empezaron los avisos, y se puede repetir. |
+| `/limpiar` | Los borra en 15 segundos. Otro jugador lo puede posponer. |
+
+- Los usa cualquier jugador. En los servidores con Fabric los agrega el mod
+  [Melius Commands](https://modrinth.com/mod/melius-commands), que el gestor instala al prender y los jugadores no necesitan.
+- Con Forge, o hasta reiniciar, se escriben `/trigger posponer` y `/trigger limpiar`. En Java también se puede tocar el botón del aviso.
+- La cuenta sigue donde estaba después de un reinicio.
