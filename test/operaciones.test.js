@@ -78,9 +78,13 @@ test('al cambiar de servidor también se reserva el que se está apagando', asyn
   const api = servicios();
   let terminar;
   const simular = api.vm;
-  api.vm = (accion) => accion === 'prender' ? new Promise((resolve) => { terminar = resolve; }) : simular(accion);
+  api.armarCompose = () => ({});
+  api.vm = async (accion) => {
+    if (accion === 'prender') return new Promise((resolve) => { terminar = resolve; });
+    return accion === 'guardar_config' || simular(accion);
+  };
   await api.prender('modeado', { apagarOtros: true });
-  await new Promise(setImmediate);
+  for (let i = 0; !terminar && i < 20; i++) await new Promise(setImmediate);
   try {
     await assert.rejects(async () => vm.runInContext("reiniciar('vanilla')", api), { status: 409 });
   } finally {
@@ -108,8 +112,8 @@ test('al prender se suma el mod de skins, salvo que ya haya otro', async () => {
   const jar = (archivo) => ({ id: 'skinrestorer', archivo, activo: true });
   const puesto = { skinsMod: 'a', skinsArchivo: 'a.jar' };
   assert.deepEqual(await probar({}, []), ['a']);
-  assert.deepEqual(await probar({}, [jar('mio.jar')]), []);
-  assert.deepEqual(await probar(puesto, [jar('a.jar')]), []);
+  assert.deepEqual(await probar({}, [jar('mio.jar')]), [null]);
+  assert.deepEqual(await probar(puesto, [jar('a.jar')]), ['a']);
   assert.deepEqual(await probar(puesto, [jar('a.jar'), jar('mio.jar')]), [null]);
 });
 
@@ -135,10 +139,10 @@ test('al prender se suma JEI con Fabric, sin cambiar el que ya está ni duplicar
   };
   const jar = (archivo) => ({ id: 'jei', archivo, activo: true });
   assert.deepEqual(await probar('vanilla'), [nueva]);
-  assert.deepEqual(await probar('vanilla', vieja), []);
-  assert.deepEqual(await probar('crossplay', vieja, [jar('jei-v.jar')]), []);
-  assert.deepEqual(await probar('crossplay', null, [jar('mio.jar')]), []);
-  assert.deepEqual(await probar('modeado'), []);
+  assert.deepEqual(await probar('vanilla', vieja), [vieja]);
+  assert.deepEqual(await probar('crossplay', vieja, [jar('jei-v.jar')]), [vieja]);
+  assert.deepEqual(await probar('crossplay', null, [jar('mio.jar')]), [null]);
+  assert.deepEqual(await probar('modeado'), [null]);
 });
 
 test('los comandos solo aceptan nombres de jugador', async () => {

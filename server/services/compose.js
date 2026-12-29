@@ -91,6 +91,8 @@ export function armarCompose(servidor, config, eula) {
     ONLINE_MODE: String(o.cuentasOriginales),
     // Alcanza para los comandos del juego, pero no para apagar, expulsar ni darle permiso a otro.
     OP_PERMISSION_LEVEL: '2',
+    // Con algún operador, Minecraft no deja construir cerca del spawn a los demás.
+    SPAWN_PROTECTION: '0',
     ENABLE_WHITELIST: String(o.soloLista),
     ENFORCE_WHITELIST: String(o.soloLista),
   };

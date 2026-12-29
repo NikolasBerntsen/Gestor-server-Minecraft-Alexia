@@ -79,16 +79,15 @@ async function buscarAgregados(id, minecraft, actual) {
   return { ...skins, skinsPropio, recetas, recetasPropio };
 }
 
-/** Antes de prender, suma los mods del gestor a los servidores que todavía no los tienen. */
-async function asegurarAgregados(id) {
+/** Antes de prender, suma los mods del gestor que falten y aplica lo que haya cambiado en el gestor. */
+async function ponerAlDia(id) {
   const { config } = (await leerDeNuevo()).servidores.find((s) => s.id === id);
-  if (!config || (buscar(id).tipo === 'vanilla' && config.skinsMod && config.recetas)) return;
-  const nuevo = await buscarAgregados(id, config.minecraft, config);
+  if (!config) return;
+  const completo = buscar(id).tipo === 'vanilla' && config.skinsMod && config.recetas;
+  const nuevo = completo ? {} : await buscarAgregados(id, config.minecraft, config);
   // Lo que ya funciona no se cambia de versión solo.
   if (config.skinsMod && !nuevo.skinsPropio) Object.assign(nuevo, { skinsMod: config.skinsMod, skinsArchivo: config.skinsArchivo });
   if (config.recetas && !nuevo.recetasPropio) nuevo.recetas = config.recetas;
-  const igual = (config.skinsMod ?? null) === nuevo.skinsMod && JSON.stringify(config.recetas ?? null) === JSON.stringify(nuevo.recetas);
-  if (igual) return;
   await escribirConfig(id, { ...config, ...nuevo, opciones: { ...OPCIONES_INICIALES, ...config.opciones } });
 }
 
@@ -156,7 +155,7 @@ export async function prender(id, { apagarOtros = false } = {}) {
   const ocupado = Object.keys(SERVIDORES).find((o) => o !== id && tareaDe(o));
   if (ocupado) throw new AppError(`Esperá: ${buscar(ocupado).nombre} está ocupado con otra tarea.`, 409);
   return conEstado(id, 'Prendiendo', async (avisar) => {
-    await asegurarAgregados(id);
+    await ponerAlDia(id);
     return vm('prender', { id, apagar }, { timeout: 20 * MINUTOS, avisar });
   }, apagar);
 }
@@ -167,7 +166,7 @@ export const apagar = (id) =>
 export const reiniciar = (id) =>
   conEstado(id, 'Reiniciando', async (avisar) => {
     await vm('apagar', { id }, { timeout: 4 * MINUTOS, avisar });
-    await asegurarAgregados(id);
+    await ponerAlDia(id);
     await vm('prender', { id }, { timeout: 20 * MINUTOS, avisar });
   });
 
