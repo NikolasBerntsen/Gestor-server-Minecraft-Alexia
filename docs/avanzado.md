@@ -23,6 +23,6 @@ elegidos. El gestor les da o les saca el permiso con `op` y `deop`, con el servi
 
 - El permiso es de nivel 2: alcanza para esos comandos, pero no para apagar el servidor, expulsar ni dar permiso a otros.
 - El jugador tiene que haber entrado al menos una vez; si no, Minecraft anota el permiso con otra identidad.
-- La protección del spawn está desactivada. Minecraft la aplica cuando hay algún operador, y los demás no podrían
+- La protección del spawn está desactivada, y se puede cambiar en **Reglas**. Minecraft la aplica cuando hay algún operador, y los demás no podrían
   construir ni romper a 16 bloques del punto de inicio.
 - Los que reciben `op` desde la consola también aparecen en la lista.

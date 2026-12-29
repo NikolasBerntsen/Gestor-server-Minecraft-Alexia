@@ -155,3 +155,29 @@ test('los comandos solo aceptan nombres de jugador', async () => {
   await api.guardarComandos('vanilla', { activo: true, nombres: ['Ana', '.Beto'] });
   assert.deepEqual(recibidos, [['Ana', '.Beto']]);
 });
+
+test('las reglas solo aceptan nombres y valores de Minecraft', async () => {
+  const api = servicios();
+  const recibidos = [];
+  api.vm = async (accion, datos) => recibidos.push([accion, datos.cambios, datos.dormir]);
+  for (const pedido of [
+    { cambios: { 'pvp\nstop': 'true' } }, { cambios: { pvp: 'true\nstop' } }, { cambios: { pvp: true, x: 'no' } },
+    { dormir: { tipo: 'otro' } }, { dormir: { tipo: 'fija', cuantos: 0 } }, { dormir: { tipo: 'porcentaje', cuantos: 101 } },
+  ]) assert.throws(() => api.guardarReglas('vanilla', pedido), /válida|entre 1 y 100/);
+  await api.guardarReglas('vanilla', { cambios: { 'mod:regla': '-1' }, dormir: { tipo: 'mitad' } });
+  assert.equal(JSON.stringify(recibidos), JSON.stringify([['reglas_guardar', { 'mod:regla': '-1' }, { tipo: 'mitad' }]]));
+});
+
+test('las opciones de Reglas y las de Ajustes no se pisan', async () => {
+  const api = servicios();
+  const guardadas = [];
+  api.armarCompose = () => ({});
+  api.vm = async (accion, datos) => {
+    if (accion === 'estado') return { servidores: [{ id: 'vanilla', config: { minecraft: '26.4.1', memoria: 9, opciones: { motd: 'Hola', vuelo: false } }, estado: 'prendido' }] };
+    guardadas.push(datos.config);
+  };
+  assert.equal((await api.guardarOpciones('vanilla', { proteccion: 5 })).reiniciar, true);
+  assert.deepEqual([guardadas[0].memoria, guardadas[0].opciones.motd, guardadas[0].opciones.vuelo, guardadas[0].opciones.proteccion], [9, 'Hola', false, 5]);
+  const config = await api.armarConfig('vanilla', { minecraft: '26.4.1', opciones: { motd: 'Chau' } }, { opciones: { vuelo: false } });
+  assert.deepEqual([config.opciones.motd, config.opciones.vuelo], ['Chau', false]);
+});

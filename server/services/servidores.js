@@ -105,7 +105,7 @@ export async function armarConfig(id, pedido, actual) {
     consolas: crossplay && Boolean(pedido.consolas),
     ...await buscarAgregados(id, minecraft, actual),
     memoria: validarMemoria(pedido.memoria ?? servidor.memoria),
-    opciones: validarOpciones({ ...OPCIONES_INICIALES, ...pedido.opciones }),
+    opciones: validarOpciones({ ...OPCIONES_INICIALES, ...actual?.opciones, ...pedido.opciones }),
   };
 }
 
@@ -201,6 +201,35 @@ export function guardarComandos(id, { activo, nombres, avisar }) {
   }
   return exclusiva(id, 'Cambiando los comandos', () =>
     vm('comandos_guardar', { id, activo: Boolean(activo), nombres, avisar: Boolean(avisar) }, { timeout: 5 * MINUTOS }));
+}
+
+export function verReglas(id) {
+  buscar(id);
+  return vm('reglas', { id });
+}
+
+/** Cambia reglas del juego con el servidor prendido. `dormir` dice cuántos tienen que estar en la cama. */
+export function guardarReglas(id, { cambios = {}, dormir = null }) {
+  buscar(id);
+  const pares = Object.entries(cambios);
+  if (pares.length > 200 || pares.some(([n, v]) => !/^[\w.:/-]{1,100}$/.test(n) || !/^(true|false|-?\d{1,10})$/.test(v))) {
+    throw new AppError('Hay una regla que no es válida.');
+  }
+  if (dormir && !(['mitad', 'fija', 'porcentaje'].includes(dormir.tipo) && (dormir.tipo === 'mitad' || (Number.isInteger(dormir.cuantos) && dormir.cuantos >= 1 && dormir.cuantos <= 100)))) {
+    throw new AppError('Elegí cuántos tienen que dormir, entre 1 y 100.');
+  }
+  return exclusiva(id, 'Cambiando las reglas', () => vm('reglas_guardar', { id, cambios, dormir }, { timeout: 3 * MINUTOS }));
+}
+
+/** Cambia solo las opciones recibidas, sin tocar la versión ni los mods. */
+export function guardarOpciones(id, cambios) {
+  buscar(id);
+  return exclusiva(id, 'Guardando las opciones', async () => {
+    const { config, estado } = (await leerDeNuevo()).servidores.find((s) => s.id === id);
+    if (!config) throw new AppError('Primero elegí la versión en Ajustes.', 409);
+    await escribirConfig(id, { ...config, opciones: validarOpciones({ ...OPCIONES_INICIALES, ...config.opciones, ...cambios }) });
+    return { reiniciar: ['prendido', 'arrancando'].includes(estado) };
+  });
 }
 
 export function enviarComando(id, comando) {

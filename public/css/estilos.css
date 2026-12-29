@@ -164,3 +164,9 @@ dialog ul, dialog ol { margin: 0; padding-left: 20px; }
 
 .comandos, .permitidos { display: grid; gap: 12px; }
 .permitidos[inert] { opacity: .6; }
+
+.reglas { display: grid; gap: 28px; }
+.reglas[inert] { opacity: .6; }
+.grupo { display: grid; gap: 14px; }
+.tildes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 12px 24px; }
+.campo[hidden] { display: none; }
