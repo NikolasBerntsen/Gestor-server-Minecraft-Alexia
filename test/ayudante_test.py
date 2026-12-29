@@ -199,6 +199,31 @@ class Prueba(unittest.TestCase):
         with self.assertRaises(a.Falla):
             a.reglas({"id": "m"})
 
+    def test_reinicios_en_hora_de_argentina(self):
+        self.armar_mundo()
+        a.escribir(a.ruta("m", "compose.json"), "{}")
+        tabla = ["0 3 * * * otra-cosa\n"]
+
+        def correr(args, timeout=60, **k):
+            if args == ["crontab", "-"]:
+                tabla[0] = k["input"]
+            return types.SimpleNamespace(returncode=0, stdout=tabla[0])
+
+        for nombre, falso in (("correr", correr), ("en_el_sistema", a.en_el_sistema)):
+            self.addCleanup(setattr, a, nombre, getattr(a, nombre))
+            setattr(a, nombre, falso)
+        if hasattr(a.time, "tzset"):
+            os.environ["TZ"] = "UTC"
+            a.time.tzset()
+            self.assertEqual([a.en_el_sistema(h) for h in ("06:00", "18:00", "00:02")], ["55 8", "55 20", "57 2"])
+        for _ in range(2):
+            self.assertEqual(a.reinicios_guardar({"id": "m", "horas": ["06:00", "18:00"]}), {"horas": ["06:00", "18:00"]})
+        lineas = tabla[0].splitlines()
+        self.assertEqual((len(lineas), lineas[0]), (3, "0 3 * * * otra-cosa"))
+        self.assertIn(" reinicio_programado ", lineas[1])
+        a.reinicios_guardar({"id": "m", "horas": []})
+        self.assertEqual(tabla[0], "0 3 * * * otra-cosa\n")
+
     def test_foto_del_servidor(self):
         self.armar_mundo()
         self.assertEqual(a.icono({"id": "m"}), {"png": None})

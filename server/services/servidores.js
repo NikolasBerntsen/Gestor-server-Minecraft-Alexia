@@ -227,6 +227,20 @@ export function guardarReglas(id, { cambios = {}, dormir = null, limpieza = null
   return exclusiva(id, 'Cambiando las reglas', () => vm('reglas_guardar', { id, cambios, dormir, limpieza }, { timeout: 3 * MINUTOS }));
 }
 
+export function verReinicios(id) {
+  buscar(id);
+  return vm('reinicios', { id });
+}
+
+/** Horas de Argentina ("06:00") en que la VM reinicia el servidor sola, aunque el gestor esté cerrado. */
+export function guardarReinicios(id, { horas }) {
+  buscar(id);
+  if (!Array.isArray(horas) || horas.length > 6 || horas.some((x) => typeof x !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(x))) {
+    throw new AppError('Elegí hasta 6 horarios válidos.');
+  }
+  return exclusiva(id, 'Programando los reinicios', () => vm('reinicios_guardar', { id, horas: [...new Set(horas)].sort() }));
+}
+
 /** Cambia solo las opciones recibidas, sin tocar la versión ni los mods. */
 export function guardarOpciones(id, cambios) {
   buscar(id);

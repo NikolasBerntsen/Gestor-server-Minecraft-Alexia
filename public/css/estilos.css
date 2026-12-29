@@ -102,7 +102,7 @@ main { max-width: 1160px; margin: 0 auto; padding: 24px; }
 .linea { display: flex; gap: 8px; }
 .linea input { flex: 1; min-width: 0; font-family: var(--mono); }
 
-input[type=text], input[type=number], input[type=search], select { font: inherit; color: var(--texto); background: var(--fondo); border: 1px solid var(--borde); border-radius: 3px; min-height: 38px; padding: 6px 10px; width: 100%; }
+input[type=text], input[type=number], input[type=search], input[type=time], select { font: inherit; color: var(--texto); background: var(--fondo); border: 1px solid var(--borde); border-radius: 3px; min-height: 38px; padding: 6px 10px; width: 100%; }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--pasto); flex: none; margin: 0; }
 .campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
 .campo { display: grid; gap: 5px; align-content: start; }
@@ -170,3 +170,5 @@ dialog ul, dialog ol { margin: 0; padding-left: 20px; }
 .grupo { display: grid; gap: 14px; }
 .tildes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 12px 24px; }
 .campo[hidden] { display: none; }
+.horarios { display: grid; gap: 10px; }
+.horarios input { width: 140px; color-scheme: dark; }

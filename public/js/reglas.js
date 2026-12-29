@@ -209,6 +209,54 @@ export function vistaReglas(s, { prendido, refrescar }) {
     }
   }
 
+  const horarios = h('div', { className: 'horarios' }, h('p', { className: 'suave' }, 'Leyendo los horarios'));
+  const agregar = h('button', { type: 'button', className: 'boton', disabled: true, onclick: () => sumarHorario('') }, 'Agregar horario');
+  const guardarHorarios = h('button', { className: 'boton principal', disabled: true }, 'Guardar');
+  const actualizarHorarios = () => { agregar.disabled = horarios.childElementCount >= 6; };
+
+  function sumarHorario(valor) {
+    const fila = h('div', { className: 'fila' },
+      h('input', { type: 'time', value: valor, required: true, 'aria-label': 'Hora del reinicio' }),
+      h('button', {
+        type: 'button', className: 'boton menor', onclick: () => {
+          fila.remove();
+          actualizarHorarios();
+        },
+      }, 'Quitar'));
+    horarios.append(fila);
+    actualizarHorarios();
+  }
+
+  function mostrarHorarios({ horas }) {
+    horarios.replaceChildren();
+    horas.forEach(sumarHorario);
+    actualizarHorarios();
+    guardarHorarios.disabled = false;
+  }
+
+  const reinicios = h('form', {
+    className: 'grupo',
+    onsubmit: async (ev) => {
+      ev.preventDefault();
+      guardarHorarios.disabled = true;
+      try {
+        const r = await pedir(`/servidores/${s.id}/reinicios`, { metodo: 'PUT', datos: { horas: [...horarios.querySelectorAll('input')].map((i) => i.value) } });
+        mostrarHorarios(r);
+        avisar(r.horas.length ? `Se reinicia todos los días a las ${r.horas.join(', ')}.` : 'Reinicios automáticos desactivados.');
+      } catch (err) {
+        avisar(err.message, true);
+        guardarHorarios.disabled = false;
+      }
+    },
+  },
+  h('h2', {}, 'Reinicios automáticos'),
+  h('p', { className: 'suave' }, 'Todos los días a esa hora de Argentina, aunque el gestor esté cerrado. Avisa en el chat 5 minutos, 1 minuto, 30 y 10 segundos antes. Si está apagado, no lo prende.'),
+  horarios,
+  h('div', { className: 'fila' }, guardarHorarios, agregar));
+  if (s.config) {
+    pedir(`/servidores/${s.id}/reinicios`).then(mostrarHorarios, (err) => horarios.replaceChildren(h('p', { className: 'nota' }, err.message)));
+  } else horarios.replaceChildren(h('p', { className: 'suave' }, 'Primero elegí la versión en Ajustes.'));
+
   const o = s.opciones;
   const marca = (valor) => h('input', { type: 'checkbox', checked: valor });
   const e = {
@@ -250,7 +298,7 @@ export function vistaReglas(s, { prendido, refrescar }) {
       h('div', { className: 'cabecera' },
         h('p', { className: 'suave' }, 'Las reglas cambian en el momento y quedan guardadas en el mundo: en un mundo nuevo vuelven a las de siempre.'),
         h('button', { type: 'button', className: 'boton menor', onclick: refrescar }, 'Actualizar')),
-      reglas, servidor,
+      reglas, reinicios, servidor,
     ],
   };
 }
