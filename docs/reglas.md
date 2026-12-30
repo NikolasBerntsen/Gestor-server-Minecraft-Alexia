@@ -38,3 +38,14 @@ así que funciona con el gestor cerrado. Avisa en el chat 5 minutos, 1 minuto, 3
 
 - Si el servidor está apagado, no lo prende. Si hay un backup u otra tarea del gestor en curso, espera hasta media hora.
 - El resultado del último queda en `.gestor/reinicio-<servidor>.log`, en la carpeta de la VM.
+
+## Ir adonde está otro jugador
+
+En servidores con Fabric, cualquiera escribe `/tpa nombre` y el otro acepta con `/tpaceptar` (o `/tpaccept`, o tocando el
+aviso). El pedido vence al minuto y también cruza dimensiones. Nadie gana permisos: `/tp` sigue siendo solo de los operadores.
+
+## Ver inventarios
+
+El gestor instala [InvView](https://modrinth.com/mod/invview) en los servidores con Fabric, y los jugadores no lo necesitan.
+Quienes están en la lista de **Comandos** usan `/view inv nombre` y `/view echest nombre`, con el otro conectado o no.
+Un inventario de alguien desconectado hay que cerrarlo antes de que entre: al cerrar se guarda lo que se veía.

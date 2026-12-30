@@ -175,6 +175,17 @@ export function vistaReglas(s, { prendido, refrescar }) {
     h('div', { className: 'fila' }, h('button', { className: 'boton principal' }, 'Aplicar'), actual && ahora));
   }
 
+  function tpa() {
+    if (s.tipo === 'forge') return null;
+    const activo = h('input', {
+      type: 'checkbox', checked: Boolean(datos.tpa),
+      onchange: (e) => guardar({ tpa: { activo: e.target.checked } }, e.target.checked ? 'Ya se puede usar /tpa.' : 'Se desactivó /tpa.'),
+    });
+    return h('section', { className: 'grupo' }, h('h2', {}, 'Ir adonde está otro jugador'),
+      tilde(activo, 'Cualquiera puede pedirlo con /tpa y el nombre', 'El otro acepta con /tpaceptar o tocando el aviso. El pedido vence al minuto.'),
+      !datos.comandosPropios && h('p', { className: 'suave chico' }, 'Falta reiniciar el servidor para que se instale el mod que agrega el comando.'));
+  }
+
   function dibujar() {
     if (!datos) return;
     const usadas = new Set(DORMIR);
@@ -193,7 +204,7 @@ export function vistaReglas(s, { prendido, refrescar }) {
       return control(nombre, texto, ayuda, alReves && nombre === anterior);
     }).filter(Boolean)));
     const otras = Object.keys(datos.reglas).filter((n) => !usadas.has(n)).sort();
-    reglas.replaceChildren(...[dormir(), limpieza(), ...conocidos, grupo('De los mods', otras.map((n) => control(n, n, '', false)))].filter(Boolean));
+    reglas.replaceChildren(...[dormir(), limpieza(), tpa(), ...conocidos, grupo('De los mods', otras.map((n) => control(n, n, '', false)))].filter(Boolean));
   }
 
   async function cargar() {

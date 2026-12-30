@@ -92,6 +92,10 @@ export function vistaComandos(s, { prendido }) {
             if (!nombres.some(igual(n))) guardar(activo, [...nombres, n]);
           },
         }, nuevo, h('button', { className: 'boton' }, 'Agregar'))),
-    ],
+      s.tipo !== 'forge' && h('section', { className: 'bloques comandos' }, h('h2', {}, 'Ver inventarios'),
+        h('p', { className: 'suave' }, 'Los de la lista pueden abrir el inventario de cualquier jugador, aunque esté desconectado, y mover cosas como en un cofre. Si está desconectado, cerralo antes de que entre: lo que cambies después se puede perder.'),
+        h('p', {}, h('code', {}, '/view inv nombre'), ' muestra el inventario y la armadura.'),
+        h('p', {}, h('code', {}, '/view echest nombre'), ' muestra el cofre de Ender.')),
+    ].filter(Boolean),
   };
 }

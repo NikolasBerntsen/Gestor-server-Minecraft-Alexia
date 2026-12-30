@@ -5,7 +5,7 @@ const API = 'https://api.modrinth.com/v2';
 // Los pone el servidor crossplay por su cuenta: no se instalan ni se tocan a mano.
 export const DEL_CROSSPLAY = ['fabric-api', 'geyser', 'floodgate', 'skinrestorer'];
 // También los pone el gestor; a diferencia de los otros, alguien pudo haberlos cargado antes a mano.
-const PUESTOS = [...DEL_CROSSPLAY, 'jei', 'mezzconfig', 'melius-commands'];
+const PUESTOS = [...DEL_CROSSPLAY, 'jei', 'mezzconfig', 'melius-commands', 'invview'];
 const FABRIC_API = 'P7dR8mSH';
 // Entornos en los que alcanza con tener el mod en el servidor, que es lo que necesita Bedrock.
 const ALCANZA_SERVIDOR = ['server_only', 'server_only_client_optional', 'dedicated_server_only', 'client_or_server', 'client_or_server_prefers_both'];
@@ -97,10 +97,17 @@ export async function modsRecetas(minecraft) {
   return { proyectos: versiones.map((v) => `${v.project_id}:${v.id}`), archivos: versiones.map((v) => archivoDe(v).destino) };
 }
 
-/** El mod que permite /posponer y /limpiar sin ser operador, o null si no hay para esa versión. */
+const fijo = (v) => (v ? { proyectos: [`${v.project_id}:${v.id}`], archivos: [archivoDe(v).destino] } : null);
+
+/** El mod que permite comandos propios sin ser operador, o null si no hay para esa versión. */
 export async function modComandos(minecraft) {
-  const v = await versionPara('melius-commands', minecraft);
-  return v && { proyectos: [`${v.project_id}:${v.id}`], archivos: [archivoDe(v).destino] };
+  return fijo(await versionPara('melius-commands', minecraft));
+}
+
+/** InvView, para ver inventarios de jugadores conectados o no. Va solo en el servidor, aunque Modrinth lo marque distinto. */
+export async function modInventarios(minecraft) {
+  const versiones = await pedir(`/project/invview/version?${filtro(minecraft)}`);
+  return fijo(versiones?.find((v) => v.version_type === 'release'));
 }
 
 /** Archivos de un mod y de los que necesita, sin repetir los que ya están. */

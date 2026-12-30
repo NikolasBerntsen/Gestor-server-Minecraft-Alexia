@@ -74,7 +74,7 @@ export function armarCompose(servidor, config, eula) {
   const o = config.opciones;
   const { java, bedrock } = PUERTOS;
   // Fabric carga los mods del servidor y deja entrar a cualquiera con el Minecraft común.
-  const fabric = config.crossplay || (servidor.tipo === 'vanilla' && Boolean(config.skinsMod || config.recetas || config.comandosMod));
+  const fabric = config.crossplay || (servidor.tipo === 'vanilla' && Boolean(config.skinsMod || config.recetas || config.comandosMod || config.inventariosMod));
   // Al prender se bajan solos los más nuevos, porque Bedrock se actualiza en cada dispositivo sin preguntar.
   const proyectos = [
     ...(fabric ? ['fabric-api'] : []),
@@ -82,6 +82,7 @@ export function armarCompose(servidor, config, eula) {
     ...(config.skinsMod ? [`skinrestorer:${config.skinsMod}`] : []),
     ...(config.recetas?.proyectos ?? []),
     ...(config.comandosMod?.proyectos ?? []),
+    ...(config.inventariosMod?.proyectos ?? []),
   ];
   const env = {
     EULA: 'TRUE',

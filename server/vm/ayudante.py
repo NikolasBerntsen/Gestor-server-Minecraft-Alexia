@@ -409,7 +409,8 @@ def reglas(d):
         raise Falla("El servidor todavía no acepta comandos. Esperá a que termine de arrancar.")
     leidas = re.findall(r"rule (\S+) is currently set to:? (\S+)", rcon_varios(sid, ["gamerule " + n for n in nombres]))
     return {"reglas": {n.replace("minecraft:", "", 1): v for n, v in leidas},
-            "dormir": opciones_paquete(sid, "gestor-dormir"), "limpieza": opciones_paquete(sid, "gestor-limpieza")}
+            "dormir": opciones_paquete(sid, "gestor-dormir"), "limpieza": opciones_paquete(sid, "gestor-limpieza"),
+            "tpa": opciones_paquete(sid, "gestor-tpa"), "comandosPropios": tiene_melius(sid)}
 
 
 def porcentaje_dormir(dormir, jugadores):
@@ -428,6 +429,16 @@ def poner_dormir(sid, dormir, regla):
         "ajustar": ["scoreboard players operation #antes %s = #ahora %s" % (puntos, puntos)] + [
             "execute if score #ahora %s matches %d run gamerule %s %d" % (puntos, n, regla, porcentaje_dormir(dormir, n)) for n in range(1, 100)],
     }, {"load": "cargar", "tick": "contar"}, "Cuántos tienen que dormir")
+
+
+def archivo_comando(sid, nombre):
+    return ruta(sid, "data", "config", "melius-commands", "commands", nombre + ".json")
+
+
+def poner_comando(sid, nombre, contenido):
+    archivo = archivo_comando(sid, nombre)
+    os.makedirs(os.path.dirname(archivo), exist_ok=True)
+    escribir(archivo, json.dumps(dict(contenido, id=nombre)))
 
 
 AVISOS_LIMPIEZA = {300: "5 minutos", 180: "3 minutos", 120: "2 minutos", 60: "1 minuto", 30: "30 segundos", 10: "10 segundos"}
@@ -472,16 +483,66 @@ def poner_limpieza(sid, horas, con_mod):
                    "scoreboard players set #falta %s %d" % (puntos, cada)],
     }, {"load": "cargar"}, "Limpieza de los ítems del piso")
     for nombre in ("posponer", "limpiar"):
-        archivo = ruta(sid, "data", "config", "melius-commands", "commands", nombre + ".json")
-        os.makedirs(os.path.dirname(archivo), exist_ok=True)
-        escribir(archivo, json.dumps({"id": nombre, "executes": [{"command": "trigger " + nombre, "silent": True, "as_console": False}]}))
+        poner_comando(sid, nombre, {"executes": [{"command": "trigger " + nombre, "silent": True, "as_console": False}]})
 
 
 def sacar_limpieza(sid):
     borrar(carpeta_paquete(sid, "gestor-limpieza"))
     for nombre in ("posponer", "limpiar"):
-        borrar(ruta(sid, "data", "config", "melius-commands", "commands", nombre + ".json"))
+        borrar(archivo_comando(sid, nombre))
     rcon_varios(sid, ["schedule clear limpieza:segundo"] + ["scoreboard objectives remove " + o for o in ("posponer", "limpiar", "gestor.limpieza")])
+
+
+COMANDOS_TPA = ("tpa", "tpaceptar", "tpaccept")
+
+
+def poner_tpa(sid):
+    """/tpa pide ir adonde está otro jugador, que lo acepta con /tpaceptar. Cada pedido vence al minuto."""
+    def decir(quien, *partes):
+        return "tellraw %s %s" % (quien, json.dumps(["", *partes], ensure_ascii=False))
+
+    oro = lambda texto: {"text": texto, "color": "gold"}
+    nombre = lambda quien: {"selector": quien, "color": "green"}
+    boton = {"text": "[Aceptar]", "color": "green", "click_event": {"action": "run_command", "command": "/tpaceptar"},
+             "clickEvent": {"action": "run_command", "value": "/tpaceptar"}}
+    olvidar = ["scoreboard players reset @s tpa.tiempo", "scoreboard players reset @s tpa.destino"]
+    escribir_paquete(sid, "gestor-tpa", "tpa", {"activo": True}, {
+        "cargar": ["scoreboard objectives add tpa.%s dummy" % o for o in ("id", "destino", "tiempo")] + ["schedule function tpa:segundo 1s replace"],
+        "segundo": ["schedule function tpa:segundo 1s replace",
+                    "execute as @a unless score @s tpa.id matches 1.. run function tpa:numerar",
+                    "scoreboard players remove @a[scores={tpa.tiempo=1..}] tpa.tiempo 1",
+                    "execute as @a[scores={tpa.tiempo=0}] run function tpa:vencer"],
+        "numerar": ["scoreboard players add #ultimo tpa.id 1", "scoreboard players operation @s tpa.id = #ultimo tpa.id"],
+        "vencer": olvidar + [decir("@s", {"text": "Tu pedido para ir con otro jugador venció.", "color": "gray"})],
+        "pedir": ["scoreboard players operation #destino tpa.id = @s tpa.destino", "scoreboard players set #hay tpa.id 0", "tag @s add tpa.pide",
+                  "execute as @a[tag=!tpa.pide] if score @s tpa.id = #destino tpa.id run scoreboard players set #hay tpa.id 1",
+                  "execute if score #hay tpa.id matches 1 run function tpa:avisar",
+                  "execute if score #hay tpa.id matches 0 run function tpa:nadie", "tag @s remove tpa.pide"],
+        "nadie": olvidar + [decir("@s", {"text": "Elegí a otro jugador que esté conectado.", "color": "gray"})],
+        "avisar": ["scoreboard players set @s tpa.tiempo 60",
+                   "execute as @a if score @s tpa.id = #destino tpa.id run " + decir(
+                       "@s", nombre("@a[tag=tpa.pide]"), oro(" quiere venir adonde estás. "), boton, {"text": " o escribí /tpaceptar", "color": "gray"}),
+                   decir("@s", oro("Pedido enviado. Tiene un minuto para aceptar."))],
+        "aceptar": ["scoreboard players operation #yo tpa.id = @s tpa.id", "scoreboard players set #vino tpa.id 0", "tag @s add tpa.destino",
+                    "execute as @a[scores={tpa.tiempo=1..}] if score @s tpa.destino = #yo tpa.id run function tpa:ir",
+                    "execute if score #vino tpa.id matches 0 run " + decir("@s", {"text": "No tenés pedidos para aceptar.", "color": "gray"}),
+                    "tag @s remove tpa.destino"],
+        "ir": olvidar + ["scoreboard players set #vino tpa.id 1", decir("@a[tag=tpa.destino]", nombre("@s"), oro(" está con vos.")),
+                         "tp @s @a[tag=tpa.destino,limit=1]"],
+    }, {"load": "cargar"}, "Ir adonde está otro jugador")
+    # El jugador no gana permisos: solo estas órdenes corren con el nivel que necesitan.
+    orden = lambda comando: {"command": comando, "silent": True, "as_console": False, "op_level": 2}
+    poner_comando(sid, "tpa", {"arguments": [{"id": "jugador", "type": "minecraft:entity player", "executes": [
+        orden("scoreboard players operation @s tpa.destino = ${jugador} tpa.id"), orden("function tpa:pedir")]}]})
+    for otro in COMANDOS_TPA[1:]:
+        poner_comando(sid, otro, {"executes": [orden("function tpa:aceptar")]})
+
+
+def sacar_tpa(sid):
+    borrar(carpeta_paquete(sid, "gestor-tpa"))
+    for nombre in COMANDOS_TPA:
+        borrar(archivo_comando(sid, nombre))
+    rcon_varios(sid, ["schedule clear tpa:segundo"] + ["scoreboard objectives remove tpa." + o for o in ("id", "destino", "tiempo")])
 
 
 def tiene_melius(sid):
@@ -511,6 +572,9 @@ def reglas_guardar(d):
         recargar = True
     elif limpieza and opciones_paquete(sid, "gestor-limpieza"):
         sacar_limpieza(sid)
+        recargar = True
+    if d.get("tpa"):
+        poner_tpa(sid) if d["tpa"]["activo"] else sacar_tpa(sid)
         recargar = True
     if recargar:
         rcon(sid, "reload", timeout=60)

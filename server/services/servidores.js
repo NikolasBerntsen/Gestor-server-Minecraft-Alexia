@@ -3,7 +3,7 @@ import { CONFIG, PUERTOS, SERVIDORES } from '../config.js';
 import { AppError } from '../errores.js';
 import { exclusiva, lanzar, tareaDe } from '../tareas.js';
 import { armarCompose, OPCIONES_INICIALES, validarMemoria, validarOpciones } from './compose.js';
-import { modComandos, modsRecetas, versionSkins } from './modrinth.js';
+import { modComandos, modInventarios, modsRecetas, versionSkins } from './modrinth.js';
 import { comparar, resolver } from './versiones.js';
 
 const MINUTOS = 60 * 1000;
@@ -60,38 +60,44 @@ export function leerDeNuevo() {
 const esCrossplay = (servidor, config) =>
   servidor.tipo === 'fabric' || (servidor.tipo === 'vanilla' && Boolean(config?.crossplay));
 
-/**
- * Mods que pone el gestor en el servidor: skins en todos y, con Fabric, las recetas para JEI. Si ya hay uno
- * puesto a mano no se agrega otro, porque dos no pueden convivir.
- */
+// Los que van solo con Fabric: dónde se guarda, cómo se marca si ya había uno puesto a mano, sus ids y quién lo busca.
+const DE_FABRIC = [
+  ['recetas', 'recetasPropio', ['jei', 'mezz_config'], (v) => modsRecetas(v)],
+  ['comandosMod', 'comandosPropio', ['melius-commands'], (v) => modComandos(v)],
+  ['inventariosMod', 'inventariosPropio', ['invview'], (v) => modInventarios(v)],
+];
+
+/** Mods que pone el gestor. Si ya hay uno puesto a mano no se agrega otro, porque dos no pueden convivir. */
 async function buscarAgregados(id, minecraft, actual) {
   const { tipo } = buscar(id);
   const puestos = tipo === 'vanilla' ? [] : (await vm('mods', { id })).filter((m) => m.activo);
   const aMano = (ids, nuestros) => puestos.some((m) => ids.includes(m.id) && !nuestros.includes(m.archivo));
   const skinsPropio = aMano(['skinrestorer', 'skinsrestorer'], [actual?.skinsArchivo]);
-  const recetasPropio = tipo === 'forge' || aMano(['jei', 'mezz_config'], actual?.recetas?.archivos ?? []);
-  const comandosPropio = tipo === 'forge' || aMano(['melius-commands'], actual?.comandosMod?.archivos ?? []);
   const sinSkins = { skinsMod: null, skinsArchivo: null };
   // Sin respuesta de Modrinth el servidor funciona igual, y se vuelve a buscar al prenderlo.
-  const [skins, recetas, comandosMod] = await Promise.all([
+  const [skins, ...resto] = await Promise.all([
     skinsPropio ? sinSkins : versionSkins(minecraft, tipo === 'forge' ? 'forge' : 'fabric').catch(() => sinSkins),
-    recetasPropio ? null : modsRecetas(minecraft).catch(() => null),
-    comandosPropio ? null : modComandos(minecraft).catch(() => null),
+    ...DE_FABRIC.map(async ([campo, marca, ids, traer]) => {
+      const propio = tipo === 'forge' || aMano(ids, actual?.[campo]?.archivos ?? []);
+      return { [campo]: propio ? null : await traer(minecraft).catch(() => null), [marca]: propio };
+    }),
   ]);
-  return { ...skins, skinsPropio, recetas, recetasPropio, comandosMod, comandosPropio };
+  return Object.assign({ ...skins, skinsPropio }, ...resto);
 }
 
-/** Antes de prender, suma los mods del gestor que falten y aplica lo que haya cambiado en el gestor. */
+/** Suma los mods del gestor que falten y las opciones nuevas, sin cambiar la versión de los que ya están. */
+async function completar(id, config) {
+  const completo = buscar(id).tipo === 'vanilla' && config.skinsMod && DE_FABRIC.every(([campo]) => config[campo]);
+  const nuevo = completo ? {} : await buscarAgregados(id, config.minecraft, config);
+  if (config.skinsMod && !nuevo.skinsPropio) Object.assign(nuevo, { skinsMod: config.skinsMod, skinsArchivo: config.skinsArchivo });
+  for (const [campo, marca] of DE_FABRIC) if (config[campo] && !nuevo[marca]) nuevo[campo] = config[campo];
+  return { ...config, ...nuevo, opciones: { ...OPCIONES_INICIALES, ...config.opciones } };
+}
+
+/** Antes de prender, aplica lo que haya cambiado en el gestor. */
 async function ponerAlDia(id) {
   const { config } = (await leerDeNuevo()).servidores.find((s) => s.id === id);
-  if (!config) return;
-  const completo = buscar(id).tipo === 'vanilla' && config.skinsMod && config.recetas && config.comandosMod;
-  const nuevo = completo ? {} : await buscarAgregados(id, config.minecraft, config);
-  // Lo que ya funciona no se cambia de versión solo.
-  if (config.skinsMod && !nuevo.skinsPropio) Object.assign(nuevo, { skinsMod: config.skinsMod, skinsArchivo: config.skinsArchivo });
-  if (config.recetas && !nuevo.recetasPropio) nuevo.recetas = config.recetas;
-  if (config.comandosMod && !nuevo.comandosPropio) nuevo.comandosMod = config.comandosMod;
-  await escribirConfig(id, { ...config, ...nuevo, opciones: { ...OPCIONES_INICIALES, ...config.opciones } });
+  if (config) await escribirConfig(id, await completar(id, config));
 }
 
 export async function armarConfig(id, pedido, actual) {
@@ -212,7 +218,7 @@ export function verReglas(id) {
 }
 
 /** Cambia reglas con el servidor prendido. `dormir`: cuántos van a la cama. `limpieza`: cada cuánto se borran los ítems del piso. */
-export function guardarReglas(id, { cambios = {}, dormir = null, limpieza = null }) {
+export function guardarReglas(id, { cambios = {}, dormir = null, limpieza = null, tpa = null }) {
   buscar(id);
   const pares = Object.entries(cambios);
   if (pares.length > 200 || pares.some(([n, v]) => !/^[\w.:/-]{1,100}$/.test(n) || !/^(true|false|-?\d{1,10})$/.test(v))) {
@@ -224,7 +230,7 @@ export function guardarReglas(id, { cambios = {}, dormir = null, limpieza = null
   if (limpieza && limpieza.activo && !(Number.isInteger(limpieza.horas) && limpieza.horas >= 1 && limpieza.horas <= 168)) {
     throw new AppError('Elegí cada cuántas horas se limpia, entre 1 y 168.');
   }
-  return exclusiva(id, 'Cambiando las reglas', () => vm('reglas_guardar', { id, cambios, dormir, limpieza }, { timeout: 3 * MINUTOS }));
+  return exclusiva(id, 'Cambiando las reglas', () => vm('reglas_guardar', { id, cambios, dormir, limpieza, tpa: tpa && { activo: Boolean(tpa.activo) } }, { timeout: 3 * MINUTOS }));
 }
 
 export function verReinicios(id) {
@@ -241,13 +247,14 @@ export function guardarReinicios(id, { horas }) {
   return exclusiva(id, 'Programando los reinicios', () => vm('reinicios_guardar', { id, horas: [...new Set(horas)].sort() }));
 }
 
-/** Cambia solo las opciones recibidas, sin tocar la versión ni los mods. */
+/** Cambia solo las opciones recibidas. Con un reinicio programado no hace falta nada más. */
 export function guardarOpciones(id, cambios) {
   buscar(id);
   return exclusiva(id, 'Guardando las opciones', async () => {
     const { config, estado } = (await leerDeNuevo()).servidores.find((s) => s.id === id);
     if (!config) throw new AppError('Primero elegí la versión en Ajustes.', 409);
-    await escribirConfig(id, { ...config, opciones: validarOpciones({ ...OPCIONES_INICIALES, ...config.opciones, ...cambios }) });
+    const nuevo = await completar(id, config);
+    await escribirConfig(id, { ...nuevo, opciones: validarOpciones({ ...nuevo.opciones, ...cambios }) });
     return { reiniciar: ['prendido', 'arrancando'].includes(estado) };
   });
 }

@@ -10,7 +10,7 @@ function servicios() {
   const contexto = vm.createContext({
     ...tareas, AppError, comparar, CONFIG: { ssh: {} }, PUERTOS: {}, OPCIONES_INICIALES: {},
     SERVIDORES: { modeado: { tipo: 'forge' }, vanilla: { tipo: 'vanilla' } },
-    versionSkins: async () => ({ skinsMod: null, skinsArchivo: null }), modsRecetas: async () => null, modComandos: async () => null,
+    versionSkins: async () => ({ skinsMod: null, skinsArchivo: null }), modsRecetas: async () => null, modComandos: async () => null, modInventarios: async () => null,
     resolver: async () => ({ java: 17 }), validarMemoria: Number, validarOpciones: (o) => o,
     vm: async (accion) => {
       if (accion === 'estado') return { servidores: [
