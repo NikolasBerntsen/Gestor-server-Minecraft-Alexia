@@ -3,7 +3,7 @@ import { elegirCompatibles, elegirDesdeJava } from './compatibles.js';
 import { avisar, boton, h, preguntar, tamano, zona } from './dom.js';
 
 const NOMBRES = { forge: 'Forge', fabric: 'Fabric', neoforge: 'NeoForge', roto: 'archivo dañado', desconocido: 'no es un mod' };
-const PARA = { skinrestorer: 'para las skins', jei: 'para que JEI muestre las recetas', mezz_config: 'porque JEI lo necesita', 'melius-commands': 'para /posponer y /limpiar' };
+const PARA = { skinrestorer: 'para las skins', jei: 'para que JEI muestre las recetas', mezz_config: 'porque JEI lo necesita', 'melius-commands': 'para /tpa, /posponer y /limpiar', invview: 'para ver inventarios' };
 const avance = () => h('p', { className: 'suave', role: 'status' });
 
 export function vistaMods(s, { correr, prendido, actual }) {

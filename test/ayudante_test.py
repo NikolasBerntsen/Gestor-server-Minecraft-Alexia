@@ -195,6 +195,12 @@ class Prueba(unittest.TestCase):
         self.assertEqual(a.leer_json(a.ruta("m", "data", "config", "melius-commands", "commands", "limpiar.json"))["id"], "limpiar")
         self.assertIsNone(limpiar(activo=False, horas=12))
         self.assertFalse(os.path.exists(a.ruta("m", "data", "config", "melius-commands", "commands", "limpiar.json")))
+        tpa = lambda activo: a.reglas_guardar({"id": "m", "cambios": {}, "dormir": None, "tpa": {"activo": activo}})["tpa"]
+        comandos = lambda: sorted(os.listdir(a.ruta("m", "data", "config", "melius-commands", "commands")))
+        self.assertEqual(tpa(True), {"activo": True})
+        self.assertEqual(comandos(), ["tpa.json", "tpaccept.json", "tpaceptar.json"])
+        self.assertIsNone(tpa(False))
+        self.assertEqual(comandos(), [])
         a.corriendo = lambda sid: False
         with self.assertRaises(a.Falla):
             a.reglas({"id": "m"})

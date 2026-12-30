@@ -47,7 +47,7 @@ export async function verMods(id) {
   const tipo = conMods(id);
   const mods = await vm('mods', { id, huellas: tipo === 'fabric' });
   const { config } = (await verEstado()).servidores.find((s) => s.id === id);
-  const nuestros = [config?.skinsArchivo, ...(config?.recetas?.archivos ?? []), ...(config?.comandosMod?.archivos ?? [])];
+  const nuestros = [config?.skinsArchivo, ...(config?.recetas?.archivos ?? []), ...(config?.comandosMod?.archivos ?? []), ...(config?.inventariosMod?.archivos ?? [])];
   if (tipo !== 'fabric') return mods.map((m) => ({ ...m, propio: nuestros.includes(m.archivo) }));
   const conocidos = await identificar(mods.map((m) => m.sha1)).catch(() => ({}));
   return mods.map((m) => ({
@@ -105,7 +105,7 @@ export async function descargarMods(id, res) {
     ? `Mods del servidor.\n\n1. Instalá ${version}.\n2. Apretá Windows+R, escribí %appdata%\\.minecraft y copiá ahí la carpeta mods. Si ya había mods, sacalos antes.\n3. Abrí Minecraft con el perfil de Forge.\n`
     : `Mods del servidor crossplay (${version}).\n\nLos jugadores no necesitan instalarlos: van solo en el servidor.\n`;
   // Con Forge, si el modpack trae JEI los jugadores también lo necesitan.
-  const sin = ['fabric-api', 'geyser-fabric', 'floodgate', 'skinrestorer', ...(tipo === 'fabric' ? ['jei', 'mezz_config', 'melius-commands'] : [])];
+  const sin = ['fabric-api', 'geyser-fabric', 'floodgate', 'skinrestorer', ...(tipo === 'fabric' ? ['jei', 'mezz_config', 'melius-commands', 'invview'] : [])];
   const subida = crypto.randomUUID();
   try {
     const { ruta, tamano } = await vm('mods_empaquetar', { id, subida, leeme, sin }, { timeout: 180000 });
