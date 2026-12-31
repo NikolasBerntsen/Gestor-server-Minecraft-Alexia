@@ -44,6 +44,16 @@ así que funciona con el gestor cerrado. Avisa en el chat 5 minutos, 1 minuto, 3
 En servidores con Fabric, cualquiera escribe `/tpa nombre` y el otro acepta con `/tpaceptar` (o `/tpaccept`, o tocando el
 aviso). El pedido vence al minuto y también cruza dimensiones. Nadie gana permisos: `/tp` sigue siendo solo de los operadores.
 
+## Ir a los waypoints
+
+En servidores con Fabric, cualquiera puede tocar **Teletransportarse** en un waypoint de
+[Xaero's Minimap](https://modrinth.com/mod/xaeros-minimap) sin ser operador ni configurar nada. Sin el mod, `/ir x y z` hace lo mismo.
+
+- Xaero manda `/tp @s x y z`. El gestor deja pasar solo eso, con Melius Commands: `/tp` con el nombre de otro jugador sigue
+  siendo de los operadores.
+- El servidor no distingue un waypoint de otra coordenada: el que activa esto permite ir a cualquier lado.
+- No sirve para un waypoint de otra dimensión. Xaero usa `/execute` para esos, y abrirlo dejaría actuar en nombre de otros.
+
 ## Ver inventarios
 
 El gestor instala [InvView](https://modrinth.com/mod/invview) en los servidores con Fabric, y los jugadores no lo necesitan.

@@ -1,11 +1,12 @@
 {
   "name": "gestor-minecraft",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
   "type": "module",
   "description": "Panel local para manejar por SSH los servidores de Minecraft de una VM.",
   "repository": "NikolasBerntsen/Gestor-server-Minecraft-Alexia",
   "novedades": [
+    "Ir a los waypoints de Xaero sin ser operador, y /ir x y z para ir a una coordenada.",
     "Ver inventarios con /view, aunque el jugador esté desconectado, y /tpa para ir adonde está otro.",
     "Reinicios automáticos a las horas que elijas, con aviso en el chat.",
     "Limpieza de los ítems del piso cada tantas horas, con avisos, /posponer y /limpiar.",

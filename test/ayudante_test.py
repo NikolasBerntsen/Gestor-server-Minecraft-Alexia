@@ -7,6 +7,7 @@ import gzip
 import shutil
 import subprocess
 import os
+import re
 import sys
 import tarfile
 import tempfile
@@ -200,6 +201,14 @@ class Prueba(unittest.TestCase):
         self.assertEqual(tpa(True), {"activo": True})
         self.assertEqual(comandos(), ["tpa.json", "tpaccept.json", "tpaceptar.json"])
         self.assertIsNone(tpa(False))
+        self.assertEqual(comandos(), [])
+        waypoints = lambda activo: a.reglas_guardar({"id": "m", "cambios": {}, "dormir": None, "waypoints": {"activo": activo}})["waypoints"]
+        self.assertEqual(waypoints(True), {"activo": True})
+        self.assertEqual(comandos(), ["ir.json", "teleport.json"])
+        solo_admin = a.leer_json(a.archivo_waypoints("m"))[1]["regexes"]
+        nodos = ("teleport.destination", "teleport.targets.location", "teleport.location", "teleport.gestor")
+        self.assertEqual([n for n in nodos if any(re.fullmatch(r, n) for r in solo_admin)], list(nodos[:2]))
+        self.assertIsNone(waypoints(False))
         self.assertEqual(comandos(), [])
         a.corriendo = lambda sid: False
         with self.assertRaises(a.Falla):

@@ -218,7 +218,7 @@ export function verReglas(id) {
 }
 
 /** Cambia reglas con el servidor prendido. `dormir`: cuántos van a la cama. `limpieza`: cada cuánto se borran los ítems del piso. */
-export function guardarReglas(id, { cambios = {}, dormir = null, limpieza = null, tpa = null }) {
+export function guardarReglas(id, { cambios = {}, dormir = null, limpieza = null, tpa = null, waypoints = null }) {
   buscar(id);
   const pares = Object.entries(cambios);
   if (pares.length > 200 || pares.some(([n, v]) => !/^[\w.:/-]{1,100}$/.test(n) || !/^(true|false|-?\d{1,10})$/.test(v))) {
@@ -230,7 +230,9 @@ export function guardarReglas(id, { cambios = {}, dormir = null, limpieza = null
   if (limpieza && limpieza.activo && !(Number.isInteger(limpieza.horas) && limpieza.horas >= 1 && limpieza.horas <= 168)) {
     throw new AppError('Elegí cada cuántas horas se limpia, entre 1 y 168.');
   }
-  return exclusiva(id, 'Cambiando las reglas', () => vm('reglas_guardar', { id, cambios, dormir, limpieza, tpa: tpa && { activo: Boolean(tpa.activo) } }, { timeout: 3 * MINUTOS }));
+  return exclusiva(id, 'Cambiando las reglas', () => vm('reglas_guardar', {
+    id, cambios, dormir, limpieza, tpa: tpa && { activo: Boolean(tpa.activo) }, waypoints: waypoints && { activo: Boolean(waypoints.activo) },
+  }, { timeout: 3 * MINUTOS }));
 }
 
 export function verReinicios(id) {

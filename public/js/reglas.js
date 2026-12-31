@@ -175,14 +175,18 @@ export function vistaReglas(s, { prendido, refrescar }) {
     h('div', { className: 'fila' }, h('button', { className: 'boton principal' }, 'Aplicar'), actual && ahora));
   }
 
-  function tpa() {
+  function teletransporte() {
     if (s.tipo === 'forge') return null;
-    const activo = h('input', {
-      type: 'checkbox', checked: Boolean(datos.tpa),
-      onchange: (e) => guardar({ tpa: { activo: e.target.checked } }, e.target.checked ? 'Ya se puede usar /tpa.' : 'Se desactivó /tpa.'),
+    const opcion = (clave, si, no) => h('input', {
+      type: 'checkbox', checked: Boolean(datos[clave]),
+      onchange: (e) => guardar({ [clave]: { activo: e.target.checked } }, e.target.checked ? si : no),
     });
-    return h('section', { className: 'grupo' }, h('h2', {}, 'Ir adonde está otro jugador'),
-      tilde(activo, 'Cualquiera puede pedirlo con /tpa y el nombre', 'El otro acepta con /tpaceptar o tocando el aviso. El pedido vence al minuto.'),
+    return h('section', { className: 'grupo' }, h('h2', {}, 'Teletransportarse sin ser operador'),
+      h('div', { className: 'tildes' },
+        tilde(opcion('tpa', 'Ya se puede usar /tpa.', 'Se desactivó /tpa.'),
+          'Ir con otro jugador, si acepta', 'Lo piden con /tpa y el nombre. El otro acepta con /tpaceptar o tocando el aviso.'),
+        tilde(opcion('waypoints', 'Ya se puede ir a los waypoints.', 'Se desactivó ir a los waypoints.'),
+          'Ir a los waypoints de Xaero', 'A los de la dimensión donde están. También a cualquier coordenada, con /ir x y z. Nadie puede mover a otro jugador.')),
       !datos.comandosPropios && h('p', { className: 'suave chico' }, 'Falta reiniciar el servidor para que se instale el mod que agrega el comando.'));
   }
 
@@ -204,7 +208,7 @@ export function vistaReglas(s, { prendido, refrescar }) {
       return control(nombre, texto, ayuda, alReves && nombre === anterior);
     }).filter(Boolean)));
     const otras = Object.keys(datos.reglas).filter((n) => !usadas.has(n)).sort();
-    reglas.replaceChildren(...[dormir(), limpieza(), tpa(), ...conocidos, grupo('De los mods', otras.map((n) => control(n, n, '', false)))].filter(Boolean));
+    reglas.replaceChildren(...[dormir(), limpieza(), teletransporte(), ...conocidos, grupo('De los mods', otras.map((n) => control(n, n, '', false)))].filter(Boolean));
   }
 
   async function cargar() {

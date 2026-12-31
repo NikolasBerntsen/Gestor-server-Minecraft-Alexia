@@ -410,7 +410,8 @@ def reglas(d):
     leidas = re.findall(r"rule (\S+) is currently set to:? (\S+)", rcon_varios(sid, ["gamerule " + n for n in nombres]))
     return {"reglas": {n.replace("minecraft:", "", 1): v for n, v in leidas},
             "dormir": opciones_paquete(sid, "gestor-dormir"), "limpieza": opciones_paquete(sid, "gestor-limpieza"),
-            "tpa": opciones_paquete(sid, "gestor-tpa"), "comandosPropios": tiene_melius(sid)}
+            "tpa": opciones_paquete(sid, "gestor-tpa"),
+            "waypoints": {"activo": True} if os.path.exists(archivo_waypoints(sid)) else None, "comandosPropios": tiene_melius(sid)}
 
 
 def porcentaje_dormir(dormir, jugadores):
@@ -545,6 +546,40 @@ def sacar_tpa(sid):
     rcon_varios(sid, ["schedule clear tpa:segundo"] + ["scoreboard objectives remove tpa." + o for o in ("id", "destino", "tiempo")])
 
 
+def archivo_waypoints(sid):
+    return ruta(sid, "data", "config", "melius-commands", "modifiers", "gestor-waypoints.json")
+
+
+def poner_waypoints(sid):
+    """Al tocar un waypoint, Xaero manda `/tp @s x y z`. Sin ser operador no se puede usar /tp ni escribir @s: acá pasa solo
+    esa forma. Para los de otra dimensión usa /execute, que no se abre porque sirve para actuar en nombre de otros."""
+    admin = {"type": "operator", "operator": 2}
+    texto = "brigadier:string greedy"
+    ir = lambda destino: [{"command": "teleport @s " + destino, "silent": True, "as_console": False, "op_level": 2}]
+    ayuda = {"command": "tellraw @s " + json.dumps({"text": "Solo podés moverte vos, y a coordenadas: /ir x y z.",
+                                                    "color": "gray"}, ensure_ascii=False), "as_console": False, "op_level": 2}
+    destinos = [{"id": "lugar", "type": "minecraft:vec3", "executes": ir("${lugar}"),
+                 "arguments": [{"id": "mirada", "type": "minecraft:rotation", "executes": ir("${lugar} ${mirada}")}]},
+                {"id": "otro", "type": texto, "executes": [ayuda]}]
+    poner_comando(sid, "ir", {"literals": [{"id": "@s", "arguments": destinos}], "arguments": destinos})
+    # Corre sin nivel propio: lo que se haya escrito solo puede llegar a /ir.
+    poner_comando(sid, "teleport", {"arguments": [{"id": "gestor", "type": texto, "require": {"type": "negate", "value": admin},
+                                                   "executes": [{"command": "ir ${gestor}", "as_console": False}]}]})
+    archivo = archivo_waypoints(sid)
+    os.makedirs(os.path.dirname(archivo), exist_ok=True)
+    escribir(archivo, json.dumps([
+        # Se suma al permiso original: si se reemplaza, las funciones que usan /tp dejan de cargar.
+        {"type": "node:strict", "paths": ["tp", "teleport"],
+         "requirement_modifier": {"type": "requirement:or", "predicate": {"type": "operator", "operator": 0}}},
+        {"type": "node:regex", "regexes": [r"teleport\.(destination|targets)(\..+)?"],
+         "execution_modifiers": [{"type": "predicate:add", "predicate": admin, "failure": [ayuda]}]}]))
+
+
+def sacar_waypoints(sid):
+    for archivo in (archivo_waypoints(sid), archivo_comando(sid, "ir"), archivo_comando(sid, "teleport")):
+        borrar(archivo)
+
+
 def tiene_melius(sid):
     carpeta = ruta(sid, "data", "mods")
     return os.path.isdir(carpeta) and any(n.lower().startswith("melius-commands") and n.endswith(".jar") for n in os.listdir(carpeta))
@@ -575,6 +610,9 @@ def reglas_guardar(d):
         recargar = True
     if d.get("tpa"):
         poner_tpa(sid) if d["tpa"]["activo"] else sacar_tpa(sid)
+        recargar = True
+    if d.get("waypoints"):
+        poner_waypoints(sid) if d["waypoints"]["activo"] else sacar_waypoints(sid)
         recargar = True
     if recargar:
         rcon(sid, "reload", timeout=60)
